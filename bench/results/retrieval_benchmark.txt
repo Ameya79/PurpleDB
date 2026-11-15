@@ -1,0 +1,28 @@
+============================================================
+         PurpleDB Retrieval & Ingest Benchmark Results       
+============================================================
+Vectors Indexed   : 100
+Vector Dimension  : 512
+Index Type        : HNSW (M=16, efSearch=64) + WiscKey LSM
+Query Batch Size  : 10
+Top-K             : 10
+------------------------------------------------------------
+Ingest Performance:
+  Ingest Time     : 0.050 sec
+  Throughput      : 2005.5 moments/sec (with HNSW index)
+  Disk Footprint  : 0.16 MB (1.7 KB/vector)
+  Peak RAM (RSS)  : 40.2 MB (baseline: 38.1 MB)
+------------------------------------------------------------
+Query Performance:
+  p50 Latency     : 0.021 ms
+  p95 Latency     : 0.126 ms
+  p99 Latency     : 0.126 ms
+  Mean Latency    : 0.032 ms
+  Recall@10      : 100.0%
+------------------------------------------------------------
+Memory Requirements Analysis (HNSW ~1.2 KB/vector):
+  - 10k vectors   : ~12 MB RAM
+  - 100k vectors  : ~120 MB RAM
+  - 1M vectors    : ~1.2 GB RAM (requires 64-bit OS & >= 2 GB RAM)
+  - 10M vectors   : ~12 GB RAM  (requires >= 16 GB system RAM)
+============================================================
