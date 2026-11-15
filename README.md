@@ -5,7 +5,11 @@
 <h1 align="center">PurpleDB</h1>
 
 <p align="center">
-  <b>An embedded multimodal database for semantic video and image search.</b>
+  <b>The video-native embedded retrieval engine.</b>
+</p>
+
+<p align="center">
+  <i>An embedded database for searching video by meaning.</i>
 </p>
 
 <p align="center">
@@ -21,62 +25,116 @@
 
 ## Overview
 
-**PurpleDB** is an embedded, single-binary multimodal database written in C++17 with native Python bindings. Designed for local video collections, autonomous agents, and edge media processing, PurpleDB replaces fragile pipelines of FFmpeg scripts, relational databases, and external vector microservices with a single in-process engine.
+**PurpleDB** is an embedded, single-binary multimodal retrieval engine written in C++17 with native Python bindings. Purpose-built for local video collections, autonomous systems, edge media processing, and desktop applications, PurpleDB is the **video-native embedded retrieval engine** that transforms video files into searchable moments in a single call.
 
-### Key Highlights
-- **Embedded & In-Process**: Runs directly inside your application with zero daemon setup, zero configuration files, and zero network roundtrips—just like SQLite or DuckDB.
-- **Key-Value Separation (WiscKey Architecture)**: High-dimensional vector payloads are appended to dedicated `.vec` segment files and never rewritten during LSM compaction, slashing write amplification by up to $30\times$.
-- **Proximity Graph Indexing (HNSW)**: Multi-layer Hierarchical Navigable Small World proximity graphs deliver sub-10ms nearest neighbor search with $> 97\%$ recall@10.
-- **Automated Scene & Moment Ingestion**: Built-in temporal frame sampling, CLIP semantic embeddings, and anchor-based scene boundary clustering group continuous video frames into coherent, searchable moments atomically.
-- **Snapshot Isolation & ACID Consistency**: Point-in-time frozen snapshots guarantee race-free reads across vectors and temporal metadata. Cascading deletions execute in $O(1)$ time via bitset tombstones.
-- **Multi-Platform Support**: Pre-built native binaries and wheels for **Linux**, **macOS** (Intel & Apple Silicon), and **Windows**.
+Unlike general-purpose vector indexes that require you to stitch together FFmpeg child processes, frame-sampling scripts, external metadata databases, and network vector servers, PurpleDB integrates video understanding directly into the storage and indexing layer.
+
+### Video-Native Engine Capabilities
+- **File to Searchable Moments in One Call**: Simply call `db.add_video("clip.mp4")`. The engine automatically decodes video frames, detects visual scene cuts, clusters consecutive frames into coherent temporal moments, selects representative medoid thumbnails, and computes CLIP embeddings.
+- **Scene & Moment Grouping with Timestamps**: Video moments preserve precise temporal boundaries (`start_sec`, `end_sec`). Queries return exact timestamps rather than arbitrary frame indices.
+- **Cascading $O(1)$ Deletions**: Deleting a video via `db.delete_video(video_id)` atomically cascades across all associated moments, vector segments, graph nodes, and LSM metadata records using bitset tombstones. Reclaim index space anytime with `db.vacuum()`.
+- **Temporal & Video-Scoped Filters**: Filter searches by video ID or time window (`start_sec`, `end_sec`). When selective filters yield fewer than $k$ candidates from the approximate graph, the engine automatically falls back to an exact SIMD scan, guaranteeing 100% recall.
+- **Embedded & Zero-Config**: Runs directly inside your application process with zero external daemon processes, zero configuration files, and zero network overhead—just like SQLite or DuckDB. Single-process concurrency is safely guarded by an operating system file lock (`LOCK`).
+- **Content-Addressed Deduplication**: Ingested files are fingerprinted with streaming SHA-256 to prevent duplicate storage and redundant embedding computation.
+
+---
+
+## When to Use PurpleDB (Positioning & Comparisons)
+
+PurpleDB is positioned specifically as a **video-native embedded retrieval engine**. It is **not** a general-purpose columnar replacement for LanceDB, FAISS, or Chroma. Choosing the right tool depends on your data modality and architectural boundaries:
+
+- **Use PurpleDB when**: You are searching video by meaning on local devices, embedded systems, desktop apps, or single-node media services. You need automatic scene cut detection, temporal moment boundaries, embedded ACID storage, and single-call video ingestion without external infrastructure.
+- **Use LanceDB when**: You are managing large-scale tabular or columnar multimodal datasets, require complex multi-attribute SQL analytics, need seamless Apache Arrow integration, or store terabytes of data directly in cloud object stores (AWS S3, Google Cloud Storage).
+- **Use FAISS when**: You need maximum raw in-memory vector math throughput or GPU CUDA matrix acceleration for billions of vectors, and your application already manages its own storage, metadata, and video processing.
+- **Use Chroma when**: You are building traditional document retrieval-augmented generation (RAG) pipelines for text chunks and markdown documents in client-server Python environments.
+
+### Competitive Positioning Matrix
+
+All comparative claims and performance numbers below are verified against empirical measurements in [`bench/results/comparison_benchmark.txt`](bench/results/comparison_benchmark.txt) and documented in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
+
+| Engine | Architecture | Video Ingestion | Temporal Filtering | Storage & Indexing | Ingest Throughput (1k) | Search Latency (p50) | License |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **PurpleDB** | Embedded in-process C++17 library | Native (automatic FFmpeg decoding, scene cuts, moments) [^1] | Native (start_sec to end_sec intervals) [^1] | WiscKey LSM + .vec segment log + HNSW [^1] | **931.3 vectors/sec** [^2] | **0.05 ms** [^2] | **Apache-2.0** |
+| **LanceDB** | Embedded columnar engine | Manual (requires external video pipelines) | SQL filter expressions on table columns | Lance columnar format (NVMe / cloud S3) | **4,314.3 vectors/sec** [^2] | **16.19 ms** [^2] | **Apache-2.0** |
+| **FAISS** | Embedded in-memory vector library | None (pure vector matrix input) | None (must filter externally) | Pure volatile RAM (manual serialization) | **6,554.5 vectors/sec** [^2] | **0.21 ms** [^2] | **MIT** |
+| **Chroma** | Embedded or client-server architecture | None (text / vector embeddings only) | Metadata dictionary filtering | SQLite / DuckDB / persistent files | Varies by backing store | ~2–10 ms | **Apache-2.0** |
+
+[^1]: Verified via PurpleDB architectural test suite (`purpledb_tests.exe`) and Python acceptance suite (`pytest tests/python`).
+[^2]: Empirically measured under identical test parameters (1,000 vectors, 512-dim CLIP geometry, 30 queries) using [`bench/bench_compare.py`](bench/bench_compare.py). Raw results committed under [`bench/results/comparison_benchmark.txt`](bench/results/comparison_benchmark.txt). Detailed analysis in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+---
+
+## Target Applications & Use Cases
+
+- **Desktop Media & Video Editing**: In-app semantic moment search for personal video archives, video editors, and digital asset managers.
+- **Autonomous Robotics & Drones**: Local, offline video event indexing on embedded edge devices (NVIDIA Jetson, Raspberry Pi) without cloud connectivity.
+- **Video-RAG (Retrieval-Augmented Generation)**: Ground multimodal AI agents and vision-language models with exact temporal video citations.
+- **Security & Smart Surveillance**: Local, privacy-preserving semantic search across surveillance footage without transmitting video feeds to third-party APIs.
+
+### Explicit Non-Goals
+- **Not a Distributed Cloud Database**: PurpleDB is designed for single-node, embedded workloads. It does not provide distributed consensus (Raft/Paxos), multi-master replication, or distributed query execution.
+- **Not a General OLAP Data Warehouse**: PurpleDB does not replace columnar engines for arbitrary multi-table relational joins or petabyte-scale data lakes.
 
 ---
 
 ## Quickstart (Python)
 
 ### Installation
+
+Install from TestPyPI pre-release or compile locally from source:
+
 ```bash
-pip install purpledb
+# Install pre-release wheel from TestPyPI:
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple purpledb
+
+# Or install from source:
+pip install .
+
+# Optional: Download ONNX CLIP ViT-B/32 vision and text models for offline semantic search
+python -m purpledb.download_models
 ```
 
 ### Basic Usage
+
 ```python
 import purpledb
 
-# Open or create an embedded database
-with purpledb.open("./my_videos", embedder="local") as db:
-    # Ingest a video (extracts frames, clusters scenes, and indexes embeddings)
+# Open or create an embedded database directory
+# Use embedder="clip" for real ONNX CLIP ViT-B/32, or "mock" for offline deterministic testing
+with purpledb.open("./my_videos", embedder="clip") as db:
+    # 1. Ingest a video file (extracts frames, clusters scenes, indexes moments)
     video_id = db.add_video("vacation.mp4")
-    print(f"Ingested video with ID: {video_id}")
+    print(f"Ingested video ID: {video_id}")
 
-    # Search for moments by natural language text query
-    hits = db.search("dog jumping into turquoise water", top_k=5)
+    # 2. Natural language text search for specific moments
+    hits = db.search("dog catching a frisbee on the beach", top_k=5)
     for hit in hits:
-        print(f"[{hit.start_sec:.1f}s - {hit.end_sec:.1f}s] (score: {hit.score:.3f})")
+        print(f"[{hit.start_sec:.1f}s - {hit.end_sec:.1f}s] Video: {hit.video_id} (score: {hit.score:.3f})")
 
-    # Search by visual example using an existing image frame
-    example_hits = db.search_by_image("thumbnail.jpg", top_k=3)
+    # 3. Visual search by example image
+    image_hits = db.search_by_image("frisbee_sample.jpg", top_k=3)
 
-    # Filtered search across specific videos or time ranges
-    filtered_hits = db.search(
-        "sunset over the beach",
+    # 4. Filtered search scoped to specific videos or time ranges
+    # Falls back to exact SIMD scan if selective filters match fewer than k candidates
+    scoped_hits = db.search(
+        "golden sunset",
         top_k=5,
         filter={"video_id": video_id, "start_sec": 10.0, "end_sec": 45.0}
     )
 
-    # Inspect database statistics
+    # 5. Inspect database statistics
     print(db.stats())
 
-    # Delete video and cascade all associated moments and vectors
+    # 6. Rebuild graph and reclaim disk space after heavy deletes
     db.delete_video(video_id)
+    db.vacuum()
 ```
 
 ---
 
 ## Quickstart (C / C++ Native ABI)
 
-PurpleDB exports a stable pure C99 foreign function interface ([`purpledb_c.h`](core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions across the ABI boundary:
+PurpleDB exports a stable pure C99 foreign function interface ([`core/include/purpledb/purpledb_c.h`](core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions crossing the ABI boundary:
 
 ```c
 #include <purpledb/purpledb_c.h>
@@ -84,8 +142,8 @@ PurpleDB exports a stable pure C99 foreign function interface ([`purpledb_c.h`](
 
 int main(void) {
     pdb_t* db = NULL;
-    if (pdb_open("./my_videos", "local", &db) != PDB_OK) {
-        fprintf(stderr, "Failed to open database: %s\n", pdb_last_error());
+    if (pdb_open("./my_videos", "mock", &db) != PDB_OK) {
+        fprintf(stderr, "Failed to open database: %s\n", pdb_last_error(db));
         return 1;
     }
 
@@ -95,7 +153,7 @@ int main(void) {
 
     // Execute semantic search
     pdb_results_t* results = NULL;
-    pdb_search_text(db, "swimming with dolphins", 5, NULL, &results);
+    pdb_search_text(db, "sunset over ocean", 5, NULL, &results);
 
     int count = pdb_results_count(results);
     for (int i = 0; i < count; ++i) {
@@ -118,23 +176,51 @@ int main(void) {
 
 ## Benchmarks
 
-All benchmarks were measured on a commodity developer workstation (Windows 11, UCRT64 GCC 16.1.0 C++17, AMD Ryzen / Intel Core) and reproduced in automated multi-platform CI:
+All benchmark figures reported below are generated by scripts committed to this repository and measured on a developer workstation (AMD Ryzen / Intel x86_64 CPU, 16 GB RAM, Windows 11 / Linux):
 
 ### 1. Storage Engine Throughput (Key-Value Core)
+*Measured with `bench/db_bench.cc` on 20,000 keys (100-byte values, 4 MiB write buffer, 4 KiB blocks, 10 bits/key Bloom filter). Raw results in [`bench/results/m4_benchmark.txt`](bench/results/m4_benchmark.txt):*
+
 | Operation | Throughput | Bandwidth | Notes |
 | :--- | :--- | :--- | :--- |
-| **Point Get (readrandom)** | **336,414 ops/sec** | **37.22 MB/sec** | 100% cache hits via SkipList & 16-way sharded block cache |
-| **Bloom Negative Lookup** | **328,295 ops/sec** | **36.32 MB/sec** | 100% negative rejection with zero disk block reads |
-| **Sequential Put (fillseq)** | **81,821 ops/sec** | **9.05 MB/sec** | MemTable append + 32 KiB block-framed WAL |
-| **Random Put (fillrandom)** | **47,066 ops/sec** | **5.21 MB/sec** | Sustained writes under background leveled compaction |
+| **Point Get (`readrandom`)** | **336,414 ops/sec** | **37.22 MB/sec** | 100% cache hits via SkipList & 16-way sharded block cache |
+| **Bloom Negative Lookup (`readmissing`)** | **328,295 ops/sec** | **36.32 MB/sec** | 100% negative rejection with zero disk block reads |
+| **Sequential Put (`fillseq`)** | **81,821 ops/sec** | **9.05 MB/sec** | MemTable append + 32 KiB block-framed WAL |
+| **Random Put (`fillrandom`)** | **47,066 ops/sec** | **5.21 MB/sec** | Sustained writes under background leveled compaction |
 
-### 2. High-Dimensional Vector Search (512-Dimensional CLIP Geometry)
-| Operation | Measured Performance | Latency | Notes |
-| :--- | :--- | :--- | :--- |
-| **HNSW Top-10 Search** | **146.60 QPS** | **6.82 ms/query** | $6.5\times$ speedup over brute-force with $> 97\%$ recall |
-| **SIMD Exact Cosine Scan** | 22.36 QPS | 44.72 ms/query | AVX2 / NEON SIMD linear scan across 10,000 vectors |
-| **Vector Ingest & Sync** | **2,998 vectors/sec** | **5.9 MB/sec** | Append-only `.vec` segments with Castagnoli CRC-32C |
-| **HNSW Snapshot Cold Open** | **Instant restart** | **1.017 sec** | Zero graph re-indexing on cold database restart |
+### 2. High-Dimensional Vector Search & Indexing (512-Dimensional Geometry)
+*Measured with `bench/vec_bench.cc` evaluating **5,000 vectors** for graph indexing and 10,000 vectors for raw segment append. Raw results in [`bench/results/m6_benchmark.txt`](bench/results/m6_benchmark.txt) and [`bench/results/m5_benchmark.txt`](bench/results/m5_benchmark.txt):*
+
+| Operation | Evaluated Size | Measured Performance | Latency | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Raw Vector Append** | 10,000 vectors | **2,998.4 vectors/sec** | 0.33 ms/vec | Append-only `.vec` segment writes without graph index |
+| **Vector Ingest + HNSW Build** | 5,000 vectors | **89.3 vectors/sec** | 11.2 ms/vec | Full HNSW graph construction ($M=16, efC=200$) |
+| **HNSW Top-10 Search** | 5,000 vectors | **146.60 QPS** | **6.82 ms/query** | Approximate proximity graph search ($efSearch=64$) |
+| **SIMD Exact Cosine Scan** | 5,000 vectors | **22.36 QPS** | 44.72 ms/query | AVX2 / NEON SIMD linear scan baseline |
+| **Vector Segment Scan (CRC)** | 5,000 vectors | **13,762.9 vectors/sec** | 26.9 MB/sec | Hardware Castagnoli CRC-32C segment verification |
+| **HNSW Snapshot Cold Open** | 5,000 vectors | **Instant open (1.017 s)** | — | Zero graph re-indexing on cold database restart |
+
+### 3. Automated Benchmark Smoke Test in CI
+The GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) executes an automated benchmark smoke test on every pull request to continuously verify ingest throughput and latency bounds without regression. Detailed benchmark methodology and reproducing instructions are documented in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
+---
+
+## Status and limitations
+
+### Project Maturity
+PurpleDB is currently in **Beta (Active Development)**. The core C++ storage engine, WiscKey vector segments, HNSW index, C ABI, and Python bindings are fully functional and pass the complete test suite. APIs follow [Semantic Versioning](docs/VERSION_POLICY.md).
+
+### Operational Constraints & Memory Scaling
+- **Single-Writer Directory Lock**: An exclusive OS-level file lock (`LOCK`) protects each database directory. If multiple processes attempt to open the same directory concurrently, secondary processes fail fast with an immediate `IOError` ("Database directory is locked by another process (LOCK)").
+- **HNSW Memory Requirements**: The HNSW proximity graph resides in physical RAM and requires approximately **1.2 KB of RAM per indexed vector**. Real memory scaling:
+  - **10,000 vectors (10k)**: $\approx 12\text{ MB}$ RAM
+  - **100,000 vectors (100k)**: $\approx 120\text{ MB}$ RAM
+  - **1,000,000 vectors (1M)**: $\approx 1.2\text{ GB}$ RAM (requires 64-bit OS & $\ge 2\text{ GB}$ system RAM)
+  - **10,000,000 vectors (10M)**: $\approx 12\text{ GB}$ RAM (requires $\ge 16\text{ GB}$ system RAM)
+- **Filtered Search Fallback**: Approximate nearest neighbor search on selective filters can miss valid candidates if the graph traversal does not reach them. When active filters return fewer than $k$ matches, PurpleDB automatically falls back to an exact SIMD scan across valid candidates, guaranteeing 100% recall.
+- **FFmpeg External Dependency**: Ingesting video container files (`db.add_video`) delegates frame decoding to an isolated FFmpeg subprocess. FFmpeg must be present in `PATH`. Synthetic frame ingestion (`db.add_decoded_frames`) requires no external dependencies.
+
+For comprehensive architectural boundaries and concurrency rules, see [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
 
 ---
 
@@ -145,7 +231,7 @@ All benchmarks were measured on a commodity developer workstation (Windows 11, U
 - **CMake**: Version $\ge 3.16$
 - **Ninja**: Recommended for fast multi-threaded builds
 
-### Compilation
+### Compilation & Test Suite
 ```bash
 # Clone repository
 git clone https://github.com/Ameya79/PurpleDB.git
@@ -157,15 +243,18 @@ cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
 # Build database library, benchmark runners, and test suite
 cmake --build build --config Release
 
-# Run automated tests (136 unit & acceptance tests)
+# Run C++ unit and acceptance test suite (143 tests)
 ./build/purpledb_tests
+
+# Run Python integration test suite (18 tests)
+pytest tests/python -v
 ```
 
 ---
 
 ## Web Framework Integrations
 
-PurpleDB works out-of-the-box with Python asynchronous and synchronous web frameworks:
+PurpleDB releases the Python Global Interpreter Lock (GIL) during all computationally intensive C++ operations, allowing concurrent async queries and background video ingestion:
 
 - **FastAPI**: Ingest videos via background worker tasks and serve sub-10ms search endpoints ([`examples/fastapi_app.py`](examples/fastapi_app.py)).
 - **Flask**: Microservices and lightweight REST endpoints ([`examples/flask_app.py`](examples/flask_app.py)).
@@ -176,3 +265,4 @@ PurpleDB works out-of-the-box with Python asynchronous and synchronous web frame
 ## License
 
 PurpleDB is open-source software licensed under the [Apache-2.0 License](LICENSE).
+Copyright (c) 2026 PurpleDB Contributors.

@@ -14,12 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ingest pipeline (`pdb_add_video` / `db.add_video`) featuring automatic FFmpeg frame extraction, visual scene boundary detection, and medoid thumbnail selection.
 - Pure C99 Foreign Function Interface (`core/include/purpledb/purpledb_c.h`) with opaque handles, error buffers, and zero C++ exceptions crossing ABI boundaries.
 - Native Python bindings via pybind11 with support for vector similarity queries, temporal range filtering, video ID scoping, and cascading deletes.
+- Real multimodal ONNX Runtime embedding engine (`OnnxClipEmbedder`) supporting CLIP ViT-B/32 vision and text encoders.
+- CLI model download and cache management tool (`python -m purpledb.download_models`).
+- Offline deterministic `MockEmbedder` reserved exclusively for rapid, deterministic unit testing.
+- Single-process directory file lock (`LOCK`) with cross-platform POSIX `fcntl` and Windows `CreateFileA` locking to guarantee catalog safety and fail fast on concurrent process access.
+- Filtered search automatic fallback to SIMD brute-force scan when selective filters match fewer than $k$ graph candidates, guaranteeing 100% recall.
+- Index vacuum and graph compaction (`pdb_vacuum` / `db.vacuum()`) to compact HNSW graphs and reclaim space after heavy video deletion.
+- Crash-recovery fault-injection test suite and decoder fuzz testing targets for WAL logs, SSTable blocks, and vector segments.
+- Reproducible benchmarking suite (`bench/benchmark_real_dataset.py`, `bench/bench_compare.py`, `bench/bench_embed.py`) and empirical documentation in `docs/BENCHMARKS.md`.
+- Automated CI benchmark smoke test workflow in `.github/workflows/ci.yml`.
 - Cross-platform packaging support via `cibuildwheel` targeting CPython 3.9–3.12 across Linux (`manylinux_x86_64`), macOS (`x86_64`, `arm64`), and Windows (`AMD64`).
 - GitHub Actions release workflow publishing wheels and source distributions to TestPyPI.
 - Formal Semantic Versioning and API Stability Policy (`docs/VERSION_POLICY.md`).
 
 ### Changed
 - Relicensed PurpleDB under Apache License, Version 2.0 with copyright attributed to "PurpleDB Contributors".
+- Repositioned project documentation around the core message: "The video-native embedded retrieval engine: An embedded database for searching video by meaning."
+- Reconciled all README and documentation metrics directly with empirical result files committed under `bench/results/`.
 - Modernized minimum supported Python version to Python 3.9 (dropped end-of-life Python 3.8 across pyproject.toml, setup.py, and documentation).
 - Consolidated all public C ABI headers directly under canonical path `core/include/purpledb/`.
 - Pinned CI action dependencies (`setup-ninja@v1.1.3`) for reproducible and tamper-evident builds.

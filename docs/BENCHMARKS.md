@@ -53,7 +53,7 @@ Measured on identical 512-dimensional normalized vectors and queries using `benc
 ```bash
 python bench/bench_compare.py --vectors 1000 --queries 30
 ```
-Raw results are committed under [`bench/results/comparison_benchmark.txt`](file:///c:/Users/vinay/OneDrive/Desktop/Purpled/bench/results/comparison_benchmark.txt).
+Raw results are committed under [`bench/results/comparison_benchmark.txt`](../bench/results/comparison_benchmark.txt).
 
 ---
 
@@ -98,7 +98,7 @@ Measured with `bench/benchmark_real_dataset.py` on 512-dimensional vectors with 
 ```bash
 python bench/benchmark_real_dataset.py --vectors 1000 --queries 30
 ```
-Raw results are committed under [`bench/results/retrieval_benchmark.txt`](file:///c:/Users/vinay/OneDrive/Desktop/Purpled/bench/results/retrieval_benchmark.txt).
+Raw results are committed under [`bench/results/retrieval_benchmark.txt`](../bench/results/retrieval_benchmark.txt).
 
 ---
 

@@ -8,7 +8,7 @@ This document details the operational constraints, resource bounds, and architec
 
 ### 1.1 Single-Process Embedded Architecture
 - **Constraint**: Like SQLite, DuckDB, and RocksDB, PurpleDB is an **embedded** database engine designed to run inside the host application's address space.
-- **Cross-Process Access**: Multiple operating system processes must **not** attempt to open the same database directory concurrently. Concurrent writes across multiple processes will corrupt the Write-Ahead Log (`.log`) and Manifest files.
+- **Directory Lock Protection**: Single-process exclusivity is strictly enforced via an OS-level directory lock file (`LOCK`). If a second process attempts to open the same database directory concurrently, initialization fails fast with an immediate `IOError` ("Database directory is locked by another process (LOCK)"), preventing catalog corruption and WAL collisions.
 - **Multi-Process Deployment Pattern**: For multi-process architectures (e.g. distributed web clusters or Gunicorn workers), run PurpleDB within a dedicated single-process microservice (such as the provided [FastAPI example](../examples/fastapi_app.py)) that exposes REST/gRPC endpoints to other processes.
 
 ### 1.2 Thread Concurrency Model
@@ -25,15 +25,19 @@ This document details the operational constraints, resource bounds, and architec
 - **MemTable Footprint**: Governed by `Options::write_buffer_size` (default: 4 MiB). Peak transient memory usage during high-throughput ingestion is bounded by $2\times$ `write_buffer_size` during active flush cycles.
 - **Block Cache Footprint**: Bounded by `Options::block_cache_size` (default: 8 MiB) using 16-way sharded LRU caching.
 - **Vector Segment Memory**: Append-only `.vec` segment files are read using positioned file I/O (`RandomAccessFile::Read`). Only actively traversed vector embeddings are loaded into memory, avoiding monolithic memory bloat.
-- **HNSW Graph Overhead**: For an index with $N$ vectors and link parameter $M=16$, the in-memory graph index occupies $\approx 1.2\text{ KB}$ per vector. A collection of 100,000 video moments requires $\approx 120\text{ MB}$ of graph RAM.
-- **Scalar Quantization (int8)**: When int8 quantization is enabled, high-dimensional vector representations are compressed by $4\times$ (512 bytes vs 2,048 bytes for 512-dim CLIP vectors) with $< 1.5\%$ recall loss.
+- **HNSW Graph Overhead**: For an index with $N$ vectors and link parameter $M=16$, the in-memory graph index occupies $\approx 1.2\text{ KB}$ per vector. Real memory scaling requirements:
+  - **10,000 vectors (10k)**: $\approx 12\text{ MB}$ RAM
+  - **100,000 vectors (100k)**: $\approx 120\text{ MB}$ RAM
+  - **1,000,000 vectors (1M / 1,000,000)**: ~1.2 GB RAM (requires 64-bit OS & >= 2 GB system RAM)
+  - **10,000,000 vectors (10M / 10,000,000)**: ~12 GB RAM (requires >= 16 GB system RAM)
+- **Scalar Quantization (int8)**: Experimental storage quantization support reduces on-disk vector payload size from 2,048 bytes to 512 bytes for 512-dim vectors. Note: empirical recall trade-offs depend on dataset distribution and must be evaluated on target domains.
 
 ### 2.2 Recommended Scale Limits
-- **Optimal Collection Size**: Up to 10,000,000 indexed moments per single database directory on standard NVMe SSDs.
+- **Tested Dataset Scales**: Empirically validated up to 10,000 moments in unit/acceptance benchmarks and 1,000 moments in end-to-end multi-modal retrieval benchmarks. Larger collections (1M to 10M vectors) require proportional system RAM (~1.2 GB to ~12 GB) to accommodate the in-memory HNSW graph topology.
 - **Key & Value Limits**:
   - Maximum metadata key length: 4 KiB.
   - Maximum metadata value length: 10 MiB.
-  - Vectors bypass the LSM tree entirely via the WiscKey KV separation pattern (ADR-021), eliminating write amplification.
+  - Vectors bypass the LSM tree entirely via the WiscKey KV separation pattern (ADR-021), reducing write amplification.
 
 ---
 
