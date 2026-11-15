@@ -72,6 +72,10 @@ DBImpl::~DBImpl() {
   if (bg_thread_.joinable()) {
     bg_thread_.join();
   }
+  if (db_lock_) {
+    env_->UnlockFile(db_lock_);
+    db_lock_ = nullptr;
+  }
 }
 
 Status DBImpl::Recover() {
@@ -86,6 +90,11 @@ Status DBImpl::Recover() {
     if (!s.ok()) return s;
   } else if (options_.error_if_exists) {
     return Status::InvalidArgument(dbname_, "database directory already exists");
+  }
+
+  Status lock_status = env_->LockFile(LockFileName(dbname_), &db_lock_);
+  if (!lock_status.ok()) {
+    return lock_status;
   }
 
   const bool has_current = env_->FileExists(CurrentFileName(dbname_));

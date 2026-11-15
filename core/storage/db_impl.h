@@ -49,6 +49,7 @@ class DBImpl : public DB {
   Options options_;
   std::string dbname_;
   Env* env_;
+  FileLock* db_lock_{nullptr};
 
   std::mutex mutex_;
   std::condition_variable bg_cv_;

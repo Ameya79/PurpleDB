@@ -316,6 +316,16 @@ class PyPurpleDB {
     ThrowIfError(s);
   }
 
+  void Vacuum() {
+    CheckNotClosed();
+    Status s;
+    {
+      py::gil_scoped_release release;
+      s = engine_->Vacuum();
+    }
+    ThrowIfError(s);
+  }
+
   void Close() {
     CloseInternal();
   }
@@ -498,6 +508,7 @@ PYBIND11_MODULE(_purpledb, m) {
       .def("delete_video", &PyPurpleDB::DeleteVideo, py::arg("video_id"))
       .def("stats", &PyPurpleDB::Stats)
       .def("sync", &PyPurpleDB::Sync)
+      .def("vacuum", &PyPurpleDB::Vacuum)
       .def("close", &PyPurpleDB::Close)
       .def("is_closed", &PyPurpleDB::IsClosed)
       .def("__enter__", [](PyPurpleDB* self) { return self; })

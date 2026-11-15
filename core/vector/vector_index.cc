@@ -13,7 +13,11 @@ static const char kPrefixSystem = 's';
 
 VectorIndex::VectorIndex(const VectorOptions& options, const std::string& db_path,
                          std::unique_ptr<DB> db)
-    : options_(options), db_path_(db_path), db_(std::move(db)) {}
+    : options_(options), db_path_(db_path), db_(std::move(db)) {
+  if (!options_.kv_options.env) {
+    options_.kv_options.env = Env::Default();
+  }
+}
 
 VectorIndex::~VectorIndex() {
   if (segment_writer_) {
@@ -109,7 +113,7 @@ Status VectorIndex::Recover() {
 
   // 4. Load vector segment file
   std::string segment_path = db_path_ + "/000001.vec";
-  Env* env = options_.kv_options.env;
+  Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
   if (env->FileExists(segment_path)) {
     std::unique_ptr<VectorSegmentReader> reader;
     s = VectorSegmentReader::Open(env, segment_path, &reader);
@@ -122,6 +126,11 @@ Status VectorIndex::Recover() {
   if (next_vector_id_ > recovered_vec_count) {
     // A crash or torn write occurred: truncate next_vector_id_ to match durable vectors
     next_vector_id_ = recovered_vec_count;
+  } else if (recovered_vec_count > next_vector_id_) {
+    // Uncommitted vectors were appended to .vec before crash: truncate flat_vectors_
+    // to match the committed LSM next_vector_id_
+    flat_vectors_.resize(next_vector_id_ * options_.dim);
+    recovered_vec_count = next_vector_id_;
   }
 
   // Re-open active segment writer in append mode or create
@@ -174,7 +183,7 @@ Status VectorIndex::Recover() {
     std::string snapshot_path = db_path_ + "/index.hnsw";
     if (env->FileExists(snapshot_path)) {
       Status snap_s = hnsw_->LoadSnapshot(env, snapshot_path);
-      if (snap_s.ok()) {
+      if (snap_s.ok() && hnsw_->NodeCount() <= recovered_vec_count) {
         hnsw_->SetVectors(flat_vectors_);
         uint64_t snap_nodes = hnsw_->NodeCount();
         if (snap_nodes < recovered_vec_count) {
@@ -184,7 +193,7 @@ Status VectorIndex::Recover() {
           hnsw_->ReplayTail(snap_nodes, tail, options_.dim);
         }
       } else {
-        // Corrupt snapshot: rebuild cleanly from flat vectors
+        // Corrupt snapshot or snapshot ahead of durable vector segments: rebuild cleanly from flat vectors
         hnsw_->Rebuild(delete_bitmap_, flat_vectors_, options_.dim);
       }
     } else {
@@ -454,7 +463,8 @@ Status VectorIndex::RebuildIndex() {
 Status VectorIndex::SaveHNSWSnapshot() {
   if (hnsw_ && hnsw_->NodeCount() > 0) {
     std::string snapshot_path = db_path_ + "/index.hnsw";
-    return hnsw_->SaveSnapshot(options_.kv_options.env, snapshot_path);
+    Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
+    return hnsw_->SaveSnapshot(env, snapshot_path);
   }
   return Status::OK();
 }

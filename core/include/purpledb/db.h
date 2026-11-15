@@ -105,6 +105,9 @@ class DB {
   // Return an iterator over the contents of the database.
   virtual std::unique_ptr<Iterator> NewIterator(const ReadOptions& options) = 0;
 
+  // Run compaction on whatever level needs it
+  virtual Status CompactOnce() = 0;
+
   // Convenience overloads with default options
   Status Put(const Slice& key, const Slice& value) {
     return Put(WriteOptions(), key, value);

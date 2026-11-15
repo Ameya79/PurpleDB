@@ -302,6 +302,29 @@ int pdb_delete_video(pdb_t* db, const char* video_id) {
   }
 }
 
+int pdb_vacuum(pdb_t* db) {
+  ClearLastError();
+  if (!db || !db->engine) {
+    SetLastError("Invalid argument in pdb_vacuum");
+    return PDB_INVALID_ARGUMENT;
+  }
+
+  try {
+    Status s = db->engine->Vacuum();
+    if (!s.ok()) {
+      SetLastError(s.ToString());
+      return PDB_ERROR;
+    }
+    return PDB_OK;
+  } catch (const std::exception& e) {
+    SetLastError(std::string("Exception in pdb_vacuum: ") + e.what());
+    return PDB_ERROR;
+  } catch (...) {
+    SetLastError("Unknown C++ exception in pdb_vacuum");
+    return PDB_ERROR;
+  }
+}
+
 int pdb_get_stats(pdb_t* db, pdb_stats_t* out_stats) {
   ClearLastError();
   if (!db || !out_stats) {

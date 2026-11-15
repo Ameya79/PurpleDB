@@ -177,6 +177,11 @@ int pdb_add_video(pdb_t* db,
  */
 int pdb_delete_video(pdb_t* db, const char* video_id);
 
+/**
+ * @brief Vacuum database by rebuilding index omitting tombstones and compacting LSM tree.
+ */
+int pdb_vacuum(pdb_t* db);
+
 /* ---------------------------------------------------------------------------
  * Database Statistics
  * --------------------------------------------------------------------------- */

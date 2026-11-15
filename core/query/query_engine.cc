@@ -79,7 +79,20 @@ Status QueryEngine::SearchText(const std::string& query,
   s = index_->Search(query_vec.data(), embedder_->dim(), candidate_k, &raw_candidates);
   if (!s.ok()) return s;
 
-  return FilterAndHydrate(raw_candidates, top_k, filter, out_hits);
+  s = FilterAndHydrate(raw_candidates, top_k, filter, out_hits);
+  if (!s.ok()) return s;
+
+  // ADR-034: Fall back to exact scan when selective metadata filters yield fewer than top_k
+  // hits from the approximate HNSW index to guarantee 100% recall.
+  bool has_selective_filter = (!filter.video_id.empty() || filter.start_sec >= 0.0 || filter.end_sec >= 0.0);
+  if (has_selective_filter && static_cast<int>(out_hits->size()) < top_k && index_->Count() > 0) {
+    std::vector<SearchResult> all_cands;
+    s = index_->SearchExact(query_vec.data(), embedder_->dim(), index_->Count(), &all_cands);
+    if (s.ok()) {
+      return FilterAndHydrate(all_cands, top_k, filter, out_hits);
+    }
+  }
+  return Status::OK();
 }
 
 Status QueryEngine::SearchByExample(const ImageRef& image,
@@ -108,7 +121,19 @@ Status QueryEngine::SearchByExample(const ImageRef& image,
   s = index_->Search(query_vec.data(), embedder_->dim(), candidate_k, &raw_candidates);
   if (!s.ok()) return s;
 
-  return FilterAndHydrate(raw_candidates, top_k, filter, out_hits);
+  s = FilterAndHydrate(raw_candidates, top_k, filter, out_hits);
+  if (!s.ok()) return s;
+
+  // ADR-034: Exact scan fallback for selective filtering
+  bool has_selective_filter = (!filter.video_id.empty() || filter.start_sec >= 0.0 || filter.end_sec >= 0.0);
+  if (has_selective_filter && static_cast<int>(out_hits->size()) < top_k && index_->Count() > 0) {
+    std::vector<SearchResult> all_cands;
+    s = index_->SearchExact(query_vec.data(), embedder_->dim(), index_->Count(), &all_cands);
+    if (s.ok()) {
+      return FilterAndHydrate(all_cands, top_k, filter, out_hits);
+    }
+  }
+  return Status::OK();
 }
 
 Status QueryEngine::FilterAndHydrate(const std::vector<SearchResult>& raw_candidates,
@@ -280,6 +305,13 @@ Status QueryEngine::GetStats(DatabaseStats* out_stats) {
 Status QueryEngine::Sync() {
   std::unique_lock<std::shared_mutex> lock(rw_mutex_);
   return index_->Sync();
+}
+
+Status QueryEngine::Vacuum() {
+  std::unique_lock<std::shared_mutex> lock(rw_mutex_);
+  Status s = index_->RebuildIndex();
+  if (!s.ok()) return s;
+  return index_->db()->CompactOnce();
 }
 
 }  // namespace purpledb

@@ -195,6 +195,8 @@ set(PURPLEDB_TEST_SOURCES
   tests/m7_acceptance_test.cc
   tests/query_engine_test.cc
   tests/c_abi_test.cc
+  tests/lock_test.cc
+  tests/decoder_fuzz_test.cc
   tests/m8_acceptance_test.cc
   tests/m9_acceptance_test.cc
 )

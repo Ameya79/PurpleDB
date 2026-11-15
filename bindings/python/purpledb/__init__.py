@@ -172,6 +172,23 @@ class PurpleDB:
                 video_id=video_id, count=count, fps=fps, width=width, height=height
             )
 
+    def add_decoded_frames(
+        self,
+        video_id: str,
+        frame_buffers: List[Any],
+        width: int,
+        height: int,
+        channels: int = 3,
+    ) -> int:
+        """Directly ingests pre-decoded frame byte buffers."""
+        return self._engine.add_decoded_frames(
+            video_id=video_id,
+            frame_buffers=frame_buffers,
+            width=width,
+            height=height,
+            channels=channels,
+        )
+
     def search(
         self,
         query: str,
@@ -245,6 +262,10 @@ class PurpleDB:
     def sync(self) -> None:
         """Flushes MemTables and syncs WAL and vector segments to durable disk."""
         self._engine.sync()
+
+    def vacuum(self) -> None:
+        """Rebuilds the vector index omitting tombstones and compacts LSM storage."""
+        self._engine.vacuum()
 
     def close(self) -> None:
         """Flushes and closes database handles, releasing locks."""

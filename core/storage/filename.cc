@@ -33,6 +33,10 @@ std::string CurrentFileName(const std::string& dbname) {
   return dbname + "/CURRENT";
 }
 
+std::string LockFileName(const std::string& dbname) {
+  return dbname + "/LOCK";
+}
+
 std::string TempFileName(const std::string& dbname, uint64_t number) {
   return MakeFileName(dbname, number, "", ".dbtmp");
 }
@@ -79,6 +83,12 @@ bool ParseFileName(const std::string& filename, uint64_t* number, FileType* type
   if (base == "CURRENT") {
     *number = 0;
     *type = kCurrentFile;
+    return true;
+  }
+
+  if (base == "LOCK") {
+    *number = 0;
+    *type = kDBLockFile;
     return true;
   }
 

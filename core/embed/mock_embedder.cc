@@ -105,9 +105,14 @@ void MockEmbedder::ComputeTextProjection(const std::string& text, float* out_vec
   std::string word;
   while (ss >> word) {
     uint32_t h = Hash(word.data(), word.size(), 0x9e3779b9);
-    int dim_idx = static_cast<int>(h % (options_.dim - 20)) + 20;
     float sign = ((h >> 31) & 1) ? 1.0f : -1.0f;
-    out_vec[dim_idx] += sign * 0.5f;
+    if (options_.dim > 20) {
+      int dim_idx = static_cast<int>(h % (options_.dim - 20)) + 20;
+      out_vec[dim_idx] += sign * 0.5f;
+    } else if (options_.dim > 0) {
+      int dim_idx = static_cast<int>(h % options_.dim);
+      out_vec[dim_idx] += sign * 0.5f;
+    }
   }
 
   NormalizeVector(out_vec, options_.dim);

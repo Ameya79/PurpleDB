@@ -186,6 +186,34 @@ TEST(QueryEngineTest, DeleteVideoCascading) {
   ASSERT_EQ(stats.num_vectors, 0u);
 }
 
+TEST(QueryEngineTest, ReopenAndSearch) {
+  QueryEngineTest fixture;
+
+  MockEmbedderOptions emb_opts;
+  emb_opts.dim = 32;
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
+
+  std::unique_ptr<QueryEngine> engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
+
+  std::vector<DecodedFrame> frames;
+  ASSERT_STATUS_OK(FrameDecoder::GenerateSyntheticFrames(12, 1.0, 32, 32, &frames));
+  ASSERT_STATUS_OK(engine->AddFrames("video_reopen", frames));
+  ASSERT_STATUS_OK(engine->Sync());
+
+  // Close and reopen
+  engine.reset();
+
+  std::unique_ptr<QueryEngine> reopened_engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &reopened_engine));
+
+  std::vector<MomentHit> hits;
+  QueryFilter filter;
+  ASSERT_STATUS_OK(reopened_engine->SearchText("test", 5, filter, &hits));
+  ASSERT_FALSE(hits.empty());
+  ASSERT_EQ(hits[0].video_id, "video_reopen");
+}
+
 }  // namespace test
 }  // namespace purpledb
 
