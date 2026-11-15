@@ -146,7 +146,6 @@ set(PURPLEDB_CORE_HEADERS
 add_library(purpledb_core STATIC ${PURPLEDB_CORE_SOURCES} ${PURPLEDB_CORE_HEADERS})
 
 target_include_directories(purpledb_core PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
@@ -202,7 +201,6 @@ set(PURPLEDB_TEST_SOURCES
 add_executable(purpledb_tests ${PURPLEDB_TEST_SOURCES})
 target_link_libraries(purpledb_tests PRIVATE purpledb_core Threads::Threads)
 target_include_directories(purpledb_tests PRIVATE
-  include
   core/include
   core
   .
@@ -242,7 +240,7 @@ if(BUILD_PYTHON)
 
   pybind11_add_module(_purpledb bindings/python/purpledb_py.cc)
   target_link_libraries(_purpledb PRIVATE purpledb_core Threads::Threads)
-  target_include_directories(_purpledb PRIVATE include core/include core .)
+  target_include_directories(_purpledb PRIVATE core/include core .)
   if(WIN32 AND MINGW)
     target_link_options(_purpledb PRIVATE -static-libgcc -static-libstdc++)
   endif()

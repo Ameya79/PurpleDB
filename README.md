@@ -10,11 +10,11 @@
 
 <p align="center">
   <a href="https://github.com/Ameya79/PurpleDB/actions"><img src="https://img.shields.io/github/actions/workflow/status/Ameya79/PurpleDB/ci.yml?branch=main&label=CI&logo=github" alt="CI Status" /></a>
-  <a href="https://pypi.org/project/purpledb/"><img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg?logo=python" alt="Python Versions" /></a>
+  <a href="https://pypi.org/project/purpledb/"><img src="https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg?logo=python" alt="Python Versions" /></a>
   <a href="https://en.wikipedia.org/wiki/C%2B%2B17"><img src="https://img.shields.io/badge/standard-C%2B%2B17-blue.svg?logo=c%2B%2B" alt="C++17" /></a>
   <a href="#benchmarks"><img src="https://img.shields.io/badge/point%20get-336K%20ops%2Fsec-success.svg" alt="Throughput" /></a>
   <a href="#benchmarks"><img src="https://img.shields.io/badge/HNSW%20search-6.8%20ms-success.svg" alt="Latency" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
 </p>
 
 ---
@@ -76,7 +76,7 @@ with purpledb.open("./my_videos", embedder="local") as db:
 
 ## Quickstart (C / C++ Native ABI)
 
-PurpleDB exports a stable pure C99 foreign function interface ([`purpledb_c.h`](file:///c:/Users/vinay/OneDrive/Desktop/Purpled/core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions across the ABI boundary:
+PurpleDB exports a stable pure C99 foreign function interface ([`purpledb_c.h`](core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions across the ABI boundary:
 
 ```c
 #include <purpledb/purpledb_c.h>
@@ -175,4 +175,4 @@ PurpleDB works out-of-the-box with Python asynchronous and synchronous web frame
 
 ## License
 
-PurpleDB is open-source software licensed under the [MIT License](LICENSE).
+PurpleDB is open-source software licensed under the [Apache-2.0 License](LICENSE).

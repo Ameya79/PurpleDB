@@ -30,9 +30,7 @@ std::string FrameDecoder::ResolveFFmpegPath() const {
     "ffmpeg.exe",
     "/usr/bin/ffmpeg",
     "/usr/local/bin/ffmpeg",
-    "/opt/homebrew/bin/ffmpeg",
-    // Python imageio_ffmpeg common Windows installation path
-    "C:/Users/vinay/AppData/Local/Python/pythoncore-3.14-64/Lib/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe"
+    "/opt/homebrew/bin/ffmpeg"
   };
 
   for (const auto& candidate : candidates) {

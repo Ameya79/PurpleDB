@@ -50,3 +50,11 @@ $RECYCLE.BIN/
 .DS_Store
 .idea/
 .vscode/
+
+# Gemini internal rules
+.gemini/rules/
+
+# Test database directories and artifacts
+test_db*
+test_m4_model*
+
