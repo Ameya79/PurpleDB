@@ -1,6 +1,6 @@
 #include "purpledb/purpledb_c.h"
 #include "core/query/query_engine.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/storage/env.h"
 #include "core/util/test_harness.h"
 
@@ -173,9 +173,9 @@ TEST(M8AcceptanceTest, CompleteWorkflowExclusivelyThroughCAbi) {
 TEST(M8AcceptanceTest, ConcurrentReadersDuringIngestionUnderTSan) {
   M8AcceptanceTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   QueryOptions q_opts;
   q_opts.vector_options.dim = 32;

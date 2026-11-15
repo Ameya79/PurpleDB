@@ -1,5 +1,5 @@
 #include "core/pipeline/ingest_job.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/storage/env.h"
 #include "core/vector/vector_index.h"
 #include "core/util/test_harness.h"
@@ -69,9 +69,9 @@ TEST(IngestJobTest, ResumableIngestWithSimulatedKill) {
   v_opts.metric = MetricType::kCosine;
   v_opts.enable_hnsw = true;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  LocalEmbedder embedder(emb_opts);
+  MockEmbedder embedder(emb_opts);
 
   std::string video_id = "test_video_123";
   std::vector<DecodedFrame> frames;

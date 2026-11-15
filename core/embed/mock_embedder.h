@@ -7,7 +7,7 @@
 
 namespace purpledb {
 
-struct LocalEmbedderOptions {
+struct MockEmbedderOptions {
   std::string model_id{"openai/clip-vit-base-patch32"};
   std::string model_path;  // Optional path to local ONNX weights file
   int dim{512};
@@ -15,18 +15,17 @@ struct LocalEmbedderOptions {
 };
 
 /**
- * @brief Local Multimodal Embedder.
+ * @brief Mock Multimodal Embedder for Unit Tests.
  *
- * Implements Embedder for local edge execution. In production, this coordinates
- * with ONNX Runtime or local inference runtimes. In self-contained test and
- * embedded environments without external model downloads, it computes deterministic
- * semantic visual-textual projections onto the unit hypersphere matching
- * CLIP dimensionality and normalization constraints.
+ * Implements Embedder for fast, offline, deterministic unit testing without
+ * requiring neural network weights or network connectivity. In self-contained
+ * test environments, it computes deterministic semantic visual-textual projections
+ * onto the unit hypersphere matching CLIP dimensionality and normalization constraints.
  */
-class LocalEmbedder : public Embedder {
+class MockEmbedder : public Embedder {
  public:
-  explicit LocalEmbedder(const LocalEmbedderOptions& options = LocalEmbedderOptions{});
-  ~LocalEmbedder() override = default;
+  explicit MockEmbedder(const MockEmbedderOptions& options = MockEmbedderOptions{});
+  ~MockEmbedder() override = default;
 
   std::string model_id() const override { return options_.model_id; }
   int dim() const override { return options_.dim; }
@@ -42,7 +41,11 @@ class LocalEmbedder : public Embedder {
   void ComputeImageProjection(const ImageRef& img, float* out_vec) const;
   void ComputeTextProjection(const std::string& text, float* out_vec) const;
 
-  LocalEmbedderOptions options_;
+  MockEmbedderOptions options_;
 };
+
+// Aliases for backwards compatibility
+using LocalEmbedder = MockEmbedder;
+using LocalEmbedderOptions = MockEmbedderOptions;
 
 }  // namespace purpledb

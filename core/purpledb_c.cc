@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/query/query_engine.h"
 
 using namespace purpledb;
@@ -83,10 +83,10 @@ int pdb_open_with_options(const char* dbname,
       }
     }
 
-    // Default to LocalEmbedder
-    LocalEmbedderOptions emb_opts;
+    // Default to MockEmbedder
+    MockEmbedderOptions emb_opts;
     emb_opts.dim = 32;
-    auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+    auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
     std::unique_ptr<QueryEngine> engine;
     Status s = QueryEngine::Open(std::string(dbname), embedder, q_opts, &engine);

@@ -77,7 +77,7 @@ set(PURPLEDB_CORE_SOURCES
   core/vector/vector_index.cc
   core/vector/hnsw.cc
   core/embed/api_adapter.cc
-  core/embed/local_embedder.cc
+  core/embed/mock_embedder.cc
   core/pipeline/frame_decoder.cc
   core/pipeline/ingest_job.cc
   core/pipeline/moment_detector.cc
@@ -103,7 +103,7 @@ set(PURPLEDB_CORE_HEADERS
   core/include/purpledb/write_batch.h
   core/embed/api_adapter.h
   core/embed/embedder.h
-  core/embed/local_embedder.h
+  core/embed/mock_embedder.h
   core/pipeline/frame_decoder.h
   core/pipeline/ingest_job.h
   core/pipeline/moment_detector.h
@@ -241,6 +241,14 @@ if(BUILD_PYTHON)
   pybind11_add_module(_purpledb bindings/python/purpledb_py.cc)
   target_link_libraries(_purpledb PRIVATE purpledb_core Threads::Threads)
   target_include_directories(_purpledb PRIVATE core/include core .)
+  add_custom_command(TARGET _purpledb POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      $<TARGET_FILE:_purpledb>
+      ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/purpledb/$<TARGET_FILE_NAME:_purpledb>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      $<TARGET_FILE:_purpledb>
+      ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/purpledb/_purpledb.pyd
+  )
   if(WIN32 AND MINGW)
     target_link_options(_purpledb PRIVATE -static-libgcc -static-libstdc++)
   endif()

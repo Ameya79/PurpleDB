@@ -1,5 +1,5 @@
 #include "core/embed/api_adapter.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/vector/distance.h"
 #include "core/util/test_harness.h"
 
@@ -34,11 +34,11 @@ class MockTransport : public HttpTransport {
   }
 };
 
-TEST(EmbedderTest, LocalEmbedderInvariants) {
-  LocalEmbedderOptions opts;
+TEST(EmbedderTest, MockEmbedderInvariants) {
+  MockEmbedderOptions opts;
   opts.dim = 64;
   opts.model_id = "test/clip-64";
-  LocalEmbedder embedder(opts);
+  MockEmbedder embedder(opts);
 
   ASSERT_EQ(embedder.dim(), 64);
   ASSERT_EQ(embedder.model_id(), "test/clip-64");

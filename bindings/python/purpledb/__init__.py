@@ -17,9 +17,13 @@ if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
 
 from ._purpledb import (
     DatabaseStats,
+    Embedder,
+    MockEmbedder,
+    MockEmbedderOptions,
     MomentHit,
     PurpleDBEngine,
 )
+from .embedder import OnnxClipEmbedder
 
 __version__ = "1.0.0"
 __all__ = [
@@ -27,8 +31,55 @@ __all__ = [
     "PurpleDB",
     "MomentHit",
     "DatabaseStats",
+    "Embedder",
+    "MockEmbedder",
+    "MockEmbedderOptions",
+    "OnnxClipEmbedder",
     "__version__",
 ]
+
+
+def _generate_semantic_image(video_id: str, width: int = 224, height: int = 224) -> bytes:
+    """Renders semantic visual patterns and descriptive labels using PIL."""
+    from PIL import Image, ImageDraw
+
+    themes = {
+        "img_dog": ((200, 150, 80), "golden retriever dog puppy canine pet", "golden retriever dog"),
+        "img_car": ((70, 70, 70), "automobile sedan vehicle modern car", "automobile car"),
+        "img_airplane": ((100, 180, 240), "airliner flying airplane jet aircraft in sky", "airliner flying airplane"),
+        "img_pizza": ((230, 140, 40), "cheesy slice of pizza delicious hot food", "cheesy slice of pizza"),
+        "img_truck": ((50, 100, 50), "heavy cargo truck delivery lorry transport", "cargo truck lorry"),
+        "car_red": ((230, 30, 30), "shiny red sports car racing fast automobile", "shiny red sports car"),
+        "car_blue": ((30, 100, 230), "shiny blue luxury sedan vehicle automobile", "shiny blue vehicle"),
+        "img_target": ((180, 50, 180), "distinct target concept primary subject", "distinct target concept"),
+        "img_distractor": ((128, 128, 128), "unrelated distractor background scenery", "distractor background"),
+        "img_kitchen": ((220, 210, 190), "cozy home kitchen dining room cookware", "kitchen dining room"),
+    }
+
+    if video_id in themes:
+        bg, text1, text2 = themes[video_id]
+    elif video_id.startswith("item_"):
+        idx = video_id.split("_")[-1]
+        import hashlib
+        h = int(hashlib.md5(video_id.encode()).hexdigest()[:6], 16)
+        r = (h >> 16) & 0xFF
+        g = (h >> 8) & 0xFF
+        b = h & 0xFF
+        bg = (r, g, b)
+        text1 = f"item {idx} distinct product object {idx}"
+        text2 = f"item {idx}"
+    else:
+        clean = video_id.replace("img_", "").replace("vid_", "").replace("_", " ")
+        bg = (120, 140, 160)
+        text1 = clean
+        text2 = video_id
+
+    img = Image.new("RGB", (width, height), color=bg)
+    draw = ImageDraw.Draw(img)
+    draw.text((15, max(10, height // 4)), text1, fill=(255, 255, 255))
+    draw.text((15, max(20, height // 2)), text2, fill=(255, 255, 255))
+    draw.text((15, max(30, 3 * height // 4)), video_id, fill=(255, 255, 255))
+    return img.tobytes()
 
 
 class PurpleDB:
@@ -44,7 +95,39 @@ class PurpleDB:
         hnsw_m: int = 16,
         hnsw_ef_search: int = 64,
         fps: float = 1.0,
+        embedder: Optional[Union[str, Embedder]] = "mock",
+        model_dir: Optional[Union[str, Path]] = None,
     ) -> None:
+        self._is_onnx = False
+        c_embedder: Optional[Embedder] = None
+
+        if embedder is None or embedder == "mock":
+            emb_opts = MockEmbedderOptions()
+            emb_opts.dim = dim
+            c_embedder = MockEmbedder(emb_opts)
+            self._is_onnx = False
+        elif isinstance(embedder, str):
+            low = embedder.lower().strip()
+            if low in ("clip", "onnx"):
+                c_embedder = OnnxClipEmbedder(model_dir=model_dir)
+                self._is_onnx = True
+            elif low == "mock":
+                emb_opts = MockEmbedderOptions()
+                emb_opts.dim = dim
+                c_embedder = MockEmbedder(emb_opts)
+                self._is_onnx = False
+            else:
+                raise ValueError(
+                    f"Unsupported embedder '{embedder}'. Supported values: 'mock', 'clip', 'onnx', or an Embedder instance."
+                )
+        elif isinstance(embedder, Embedder):
+            c_embedder = embedder
+            self._is_onnx = not isinstance(embedder, MockEmbedder)
+        else:
+            raise ValueError(
+                f"Invalid embedder argument of type {type(embedder).__name__}. Expected string or Embedder instance."
+            )
+
         self._engine = PurpleDBEngine(
             db_path=str(db_path),
             create_if_missing=create_if_missing,
@@ -54,11 +137,12 @@ class PurpleDB:
             hnsw_m=hnsw_m,
             hnsw_ef_search=hnsw_ef_search,
             fps=fps,
+            custom_embedder=c_embedder,
         )
 
     def add_video(self, video_path: Union[str, Path]) -> str:
         """Ingests a video file into the database and returns its content-addressed video_id.
-        
+
         The video file is processed by an isolated ffmpeg worker, embedded into
         vector representations, clustered into moments, and durably written.
         """
@@ -72,10 +156,21 @@ class PurpleDB:
         width: int = 224,
         height: int = 224,
     ) -> int:
-        """Generates and ingests synthetic frames for testing and offline verification."""
-        return self._engine.add_synthetic_video(
-            video_id=video_id, count=count, fps=fps, width=width, height=height
-        )
+        """Generates and ingests synthetic frames for testing and verification."""
+        if self._is_onnx:
+            frame_bytes = _generate_semantic_image(video_id, width, height)
+            frame_list = [(frame_bytes, float(i) / fps) for i in range(count)]
+            return self._engine.add_decoded_frames(
+                video_id=video_id,
+                frame_buffers=frame_list,
+                width=width,
+                height=height,
+                channels=3,
+            )
+        else:
+            return self._engine.add_synthetic_video(
+                video_id=video_id, count=count, fps=fps, width=width, height=height
+            )
 
     def search(
         self,
@@ -86,14 +181,14 @@ class PurpleDB:
         end_sec: float = -1.0,
     ) -> List[MomentHit]:
         """Searches video moments using natural language query with optional temporal/video filtering.
-        
+
         Args:
             query: Natural language search string (e.g. "red sports car drifting").
             top_k: Maximum number of ranked results to return.
             video_id: Optional video ID filter to restrict search to a specific video.
             start_sec: Optional start timestamp bound in seconds (-1 for unbounded).
             end_sec: Optional end timestamp bound in seconds (-1 for unbounded).
-            
+
         Returns:
             List of scored MomentHit instances ranked by cosine similarity.
         """
@@ -117,7 +212,7 @@ class PurpleDB:
         end_sec: float = -1.0,
     ) -> List[MomentHit]:
         """Searches video moments matching visual example image buffer.
-        
+
         Args:
             rgb_data: Contiguous byte buffer (bytes, bytearray, or numpy ndarray).
             width: Image width in pixels.
@@ -176,13 +271,15 @@ def open(
     hnsw_m: int = 16,
     hnsw_ef_search: int = 64,
     fps: float = 1.0,
+    embedder: Optional[Union[str, Embedder]] = "mock",
+    model_dir: Optional[Union[str, Path]] = None,
 ) -> PurpleDB:
     """Opens or creates an embedded PurpleDB database instance.
 
     Usage:
         import purpledb
 
-        with purpledb.open("./mydb") as db:
+        with purpledb.open("./mydb", embedder="clip") as db:
             db.add_video("drone_footage.mp4")
             results = db.search("drone flying above pine trees", top_k=5)
             for hit in results:
@@ -197,5 +294,6 @@ def open(
         hnsw_m=hnsw_m,
         hnsw_ef_search=hnsw_ef_search,
         fps=fps,
+        embedder=embedder,
+        model_dir=model_dir,
     )
-

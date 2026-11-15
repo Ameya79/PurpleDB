@@ -1,4 +1,4 @@
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,10 +11,10 @@
 
 namespace purpledb {
 
-LocalEmbedder::LocalEmbedder(const LocalEmbedderOptions& options)
+MockEmbedder::MockEmbedder(const MockEmbedderOptions& options)
     : options_(options) {}
 
-void LocalEmbedder::ComputeImageProjection(const ImageRef& img, float* out_vec) const {
+void MockEmbedder::ComputeImageProjection(const ImageRef& img, float* out_vec) const {
   std::fill(out_vec, out_vec + options_.dim, 0.0f);
 
   if (!img.is_file() && img.data() && img.data_size() > 0) {
@@ -73,7 +73,7 @@ void LocalEmbedder::ComputeImageProjection(const ImageRef& img, float* out_vec) 
   NormalizeVector(out_vec, options_.dim);
 }
 
-void LocalEmbedder::ComputeTextProjection(const std::string& text, float* out_vec) const {
+void MockEmbedder::ComputeTextProjection(const std::string& text, float* out_vec) const {
   std::fill(out_vec, out_vec + options_.dim, 0.0f);
 
   std::string lower;
@@ -113,8 +113,8 @@ void LocalEmbedder::ComputeTextProjection(const std::string& text, float* out_ve
   NormalizeVector(out_vec, options_.dim);
 }
 
-Status LocalEmbedder::EmbedImages(const std::vector<ImageRef>& images,
-                                 std::vector<float>* out_matrix) {
+Status MockEmbedder::EmbedImages(const std::vector<ImageRef>& images,
+                                std::vector<float>* out_matrix) {
   out_matrix->clear();
   out_matrix->resize(images.size() * options_.dim);
 
@@ -125,8 +125,8 @@ Status LocalEmbedder::EmbedImages(const std::vector<ImageRef>& images,
   return Status::OK();
 }
 
-Status LocalEmbedder::EmbedText(const std::string& text,
-                               std::vector<float>* out_vector) {
+Status MockEmbedder::EmbedText(const std::string& text,
+                              std::vector<float>* out_vector) {
   out_vector->clear();
   out_vector->resize(options_.dim);
 

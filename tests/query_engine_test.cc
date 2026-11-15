@@ -1,5 +1,5 @@
 #include "core/query/query_engine.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/pipeline/frame_decoder.h"
 #include "core/storage/env.h"
 #include "core/util/test_harness.h"
@@ -35,9 +35,9 @@ class QueryEngineTest {
 TEST(QueryEngineTest, BasicOpenAndSearch) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   QueryOptions q_opts;
   q_opts.vector_options.dim = 32;
@@ -78,9 +78,9 @@ TEST(QueryEngineTest, BasicOpenAndSearch) {
 TEST(QueryEngineTest, SearchByExample) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
@@ -104,9 +104,9 @@ TEST(QueryEngineTest, SearchByExample) {
 TEST(QueryEngineTest, MetadataFiltering) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
@@ -154,9 +154,9 @@ TEST(QueryEngineTest, MetadataFiltering) {
 TEST(QueryEngineTest, DeleteVideoCascading) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));

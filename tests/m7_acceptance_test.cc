@@ -1,5 +1,5 @@
 #include "core/embed/api_adapter.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/pipeline/frame_decoder.h"
 #include "core/pipeline/ingest_job.h"
 #include "core/storage/env.h"
@@ -118,9 +118,9 @@ TEST(M7AcceptanceTest, KillDuringIngestResumesWithoutDuplicates) {
   v_opts.metric = MetricType::kCosine;
   v_opts.enable_hnsw = true;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  LocalEmbedder embedder(emb_opts);
+  MockEmbedder embedder(emb_opts);
 
   std::string video_id = "test_vid_resumption";
   // Generate 16 frames across 4 batches of 4 frames each
@@ -198,9 +198,9 @@ TEST(M7AcceptanceTest, GoldenSetHitRateWithinFivePointsOfPrototype) {
   v_opts.metric = MetricType::kCosine;
   v_opts.enable_hnsw = true;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 512;
-  LocalEmbedder embedder(emb_opts);
+  MockEmbedder embedder(emb_opts);
 
   std::unique_ptr<VectorIndex> index;
   ASSERT_STATUS_OK(VectorIndex::Open(v_opts, fixture.test_dir_, &index));

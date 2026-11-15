@@ -6,9 +6,10 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/pipeline/frame_decoder.h"
 #include "core/query/query_engine.h"
 #include "purpledb/status.h"
@@ -27,6 +28,91 @@ static void ThrowIfError(const Status& s) {
   }
 }
 
+// Trampoline class for purpledb::Embedder to allow Python implementations
+class PyEmbedder : public Embedder {
+ public:
+  using Embedder::Embedder;
+
+  py::object py_obj;
+  std::string py_model_id{"clip-vit-b-32"};
+  int py_dim{512};
+  int py_max_batch{64};
+
+  std::string model_id() const override { return py_model_id; }
+  int dim() const override { return py_dim; }
+  int max_batch() const override { return py_max_batch; }
+
+  Status EmbedImages(const std::vector<ImageRef>& images,
+                     std::vector<float>* out_matrix) override {
+    py::gil_scoped_acquire acquire;
+    try {
+      py::object self = py_obj.is_none() ? py::cast(this) : py_obj;
+      py::function fn;
+      if (py::hasattr(self, "embed_images")) {
+        fn = self.attr("embed_images");
+      } else if (py::hasattr(self, "EmbedImages")) {
+        fn = self.attr("EmbedImages");
+      } else {
+        return Status::NotSupported("Python embedder does not implement embed_images");
+      }
+
+      py::module_ pil_image = py::module_::import("PIL.Image");
+      py::list py_img_list;
+      for (const auto& img : images) {
+        if (!img.is_file() && img.data() && img.data_size() > 0) {
+          py::bytes raw_bytes(reinterpret_cast<const char*>(img.data()), img.data_size());
+          py::object pil_img = pil_image.attr("frombytes")(
+              "RGB", py::make_tuple(img.width(), img.height()), raw_bytes);
+          py_img_list.append(pil_img);
+        } else if (img.is_file() && !img.file_path().empty()) {
+          py::object pil_img = pil_image.attr("open")(img.file_path());
+          py_img_list.append(pil_img);
+        } else {
+          py::object pil_img = pil_image.attr("new")(
+              "RGB", py::make_tuple(224, 224), py::make_tuple(0, 0, 0));
+          py_img_list.append(pil_img);
+        }
+      }
+
+      py::object result = fn(py_img_list);
+      py::module_ np = py::module_::import("numpy");
+      py::array arr = np.attr("asarray")(result, np.attr("float32"));
+      py::buffer_info info = arr.request();
+      const float* ptr = static_cast<const float*>(info.ptr);
+      out_matrix->assign(ptr, ptr + info.size);
+      return Status::OK();
+    } catch (const std::exception& e) {
+      return Status::Corruption(std::string("Python EmbedImages failed: ") + e.what());
+    }
+  }
+
+  Status EmbedText(const std::string& text,
+                   std::vector<float>* out_vector) override {
+    py::gil_scoped_acquire acquire;
+    try {
+      py::object self = py_obj.is_none() ? py::cast(this) : py_obj;
+      py::function fn;
+      if (py::hasattr(self, "embed_text")) {
+        fn = self.attr("embed_text");
+      } else if (py::hasattr(self, "EmbedText")) {
+        fn = self.attr("EmbedText");
+      } else {
+        return Status::NotSupported("Python embedder does not implement embed_text");
+      }
+
+      py::object result = fn(text);
+      py::module_ np = py::module_::import("numpy");
+      py::array arr = np.attr("asarray")(result, np.attr("float32"));
+      py::buffer_info info = arr.request();
+      const float* ptr = static_cast<const float*>(info.ptr);
+      out_vector->assign(ptr, ptr + info.size);
+      return Status::OK();
+    } catch (const std::exception& e) {
+      return Status::Corruption(std::string("Python EmbedText failed: ") + e.what());
+    }
+  }
+};
+
 class PyPurpleDB {
  public:
   PyPurpleDB(const std::string& db_path,
@@ -36,8 +122,9 @@ class PyPurpleDB {
              bool enable_hnsw,
              int hnsw_m,
              int hnsw_ef_search,
-             double fps)
-      : closed_(false) {
+             double fps,
+             py::object custom_embedder_obj = py::none())
+      : closed_(false), custom_embedder_py_(custom_embedder_obj) {
     QueryOptions q_opts;
     q_opts.vector_options.kv_options.create_if_missing = create_if_missing;
     q_opts.vector_options.kv_options.error_if_exists = error_if_exists;
@@ -52,9 +139,20 @@ class PyPurpleDB {
       q_opts.ingest_options.fps = fps;
     }
 
-    LocalEmbedderOptions emb_opts;
-    emb_opts.dim = dim > 0 ? dim : 512;
-    auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+    std::shared_ptr<Embedder> embedder = nullptr;
+    if (!custom_embedder_obj.is_none()) {
+      embedder = custom_embedder_obj.cast<std::shared_ptr<Embedder>>();
+      auto* py_emb = dynamic_cast<PyEmbedder*>(embedder.get());
+      if (py_emb) {
+        py_emb->py_obj = custom_embedder_obj;
+      }
+    }
+
+    if (!embedder) {
+      MockEmbedderOptions emb_opts;
+      emb_opts.dim = dim > 0 ? dim : 512;
+      embedder = std::make_shared<MockEmbedder>(emb_opts);
+    }
 
     Status s;
     {
@@ -86,6 +184,47 @@ class PyPurpleDB {
     Status s = FrameDecoder::GenerateSyntheticFrames(count, fps, width, height, &frames);
     ThrowIfError(s);
     size_t moments_count = 0;
+    {
+      py::gil_scoped_release release;
+      s = engine_->AddFrames(video_id, frames, &moments_count);
+    }
+    ThrowIfError(s);
+    return moments_count;
+  }
+
+  size_t AddDecodedFrames(const std::string& video_id,
+                          py::list frame_buffers,
+                          int width,
+                          int height,
+                          int channels = 3) {
+    CheckNotClosed();
+    std::vector<DecodedFrame> frames;
+    frames.reserve(frame_buffers.size());
+    size_t expected_size = static_cast<size_t>(width * height * channels);
+    for (size_t i = 0; i < frame_buffers.size(); ++i) {
+      py::object item = frame_buffers[i];
+      py::buffer buf;
+      double ts = static_cast<double>(i);
+      if (py::isinstance<py::tuple>(item)) {
+        py::tuple t = item.cast<py::tuple>();
+        buf = t[0].cast<py::buffer>();
+        if (t.size() > 1) {
+          ts = t[1].cast<double>();
+        }
+      } else {
+        buf = item.cast<py::buffer>();
+      }
+      py::buffer_info info = buf.request();
+      if (static_cast<size_t>(info.size) < expected_size) {
+        throw py::value_error("Frame buffer smaller than width * height * channels");
+      }
+      DecodedFrame df;
+      df.timestamp_sec = ts;
+      df.image = ImageRef::FromRgb(static_cast<const uint8_t*>(info.ptr), width, height, channels);
+      frames.push_back(std::move(df));
+    }
+    size_t moments_count = 0;
+    Status s;
     {
       py::gil_scoped_release release;
       s = engine_->AddFrames(video_id, frames, &moments_count);
@@ -203,6 +342,7 @@ class PyPurpleDB {
 
   std::unique_ptr<QueryEngine> engine_;
   bool closed_{false};
+  py::object custom_embedder_py_;
 };
 
 PYBIND11_MODULE(_purpledb, m) {
@@ -260,8 +400,64 @@ PYBIND11_MODULE(_purpledb, m) {
         return d;
       });
 
+  py::class_<Embedder, PyEmbedder, std::shared_ptr<Embedder>>(m, "Embedder")
+      .def(py::init<>())
+      .def_property("model_id",
+          [](Embedder* self) -> std::string {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) return py_emb->py_model_id;
+            return self->model_id();
+          },
+          [](Embedder* self, const std::string& val) {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) py_emb->py_model_id = val;
+          })
+      .def_property("dim",
+          [](Embedder* self) -> int {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) return py_emb->py_dim;
+            return self->dim();
+          },
+          [](Embedder* self, int val) {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) py_emb->py_dim = val;
+          })
+      .def_property("max_batch",
+          [](Embedder* self) -> int {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) return py_emb->py_max_batch;
+            return self->max_batch();
+          },
+          [](Embedder* self, int val) {
+            auto* py_emb = dynamic_cast<PyEmbedder*>(self);
+            if (py_emb) py_emb->py_max_batch = val;
+          });
+
+  py::class_<MockEmbedderOptions>(m, "MockEmbedderOptions")
+      .def(py::init<>())
+      .def_readwrite("dim", &MockEmbedderOptions::dim)
+      .def_readwrite("max_batch", &MockEmbedderOptions::max_batch)
+      .def_readwrite("model_id", &MockEmbedderOptions::model_id);
+
+  py::class_<MockEmbedder, Embedder, std::shared_ptr<MockEmbedder>>(m, "MockEmbedder")
+      .def(py::init<const MockEmbedderOptions&>(), py::arg("options") = MockEmbedderOptions{})
+      .def(py::init([](int dim) {
+        MockEmbedderOptions opts;
+        opts.dim = dim;
+        return std::make_shared<MockEmbedder>(opts);
+      }), py::arg("dim") = 512)
+      .def_property_readonly("model_id", &MockEmbedder::model_id)
+      .def_property_readonly("dim", &MockEmbedder::dim)
+      .def_property_readonly("max_batch", &MockEmbedder::max_batch)
+      .def("embed_text", [](MockEmbedder& self, const std::string& text) {
+        std::vector<float> vec;
+        Status s = self.EmbedText(text, &vec);
+        ThrowIfError(s);
+        return vec;
+      });
+
   py::class_<PyPurpleDB>(m, "PurpleDBEngine")
-      .def(py::init<const std::string&, bool, bool, int, bool, int, int, double>(),
+      .def(py::init<const std::string&, bool, bool, int, bool, int, int, double, py::object>(),
            py::arg("db_path"),
            py::arg("create_if_missing") = true,
            py::arg("error_if_exists") = false,
@@ -269,7 +465,8 @@ PYBIND11_MODULE(_purpledb, m) {
            py::arg("enable_hnsw") = true,
            py::arg("hnsw_m") = 16,
            py::arg("hnsw_ef_search") = 64,
-           py::arg("fps") = 1.0)
+           py::arg("fps") = 1.0,
+           py::arg("custom_embedder") = py::none())
       .def("add_video", &PyPurpleDB::AddVideo, py::arg("video_path"))
       .def("add_synthetic_video", &PyPurpleDB::AddSyntheticVideo,
            py::arg("video_id"),
@@ -277,6 +474,12 @@ PYBIND11_MODULE(_purpledb, m) {
            py::arg("fps") = 1.0,
            py::arg("width") = 224,
            py::arg("height") = 224)
+      .def("add_decoded_frames", &PyPurpleDB::AddDecodedFrames,
+           py::arg("video_id"),
+           py::arg("frame_buffers"),
+           py::arg("width"),
+           py::arg("height"),
+           py::arg("channels") = 3)
       .def("search", &PyPurpleDB::Search,
            py::arg("query"),
            py::arg("top_k") = 5,
