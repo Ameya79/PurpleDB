@@ -126,7 +126,27 @@ class TestFeature20CompetitivePositioningMatrix:
         """Verify claims in table are backed by citations or benchmark files."""
         readme = repo_root / "README.md"
         content = readme.read_text(encoding="utf-8")
-        pass
+
+        # Locate markdown table rows referencing competitors
+        table_rows = [
+            line.strip()
+            for line in content.splitlines()
+            if line.strip().startswith("|")
+            and any(comp in line for comp in ["LanceDB", "FAISS", "Chroma", "PurpleDB"])
+        ]
+        assert len(table_rows) >= 3, (
+            "README.md must contain a competitive comparison table with LanceDB, FAISS, and Chroma"
+        )
+
+        # Verify that comparative claims cite external sources, footnotes, or committed benchmark files
+        has_citations_or_benchmarks = (
+            ("[" in content and "]" in content and ("bench/" in content or "http" in content or "docs/BENCHMARKS.md" in content))
+            or "[^" in content
+            or "citation" in content.lower()
+        )
+        assert has_citations_or_benchmarks, (
+            "All comparison rows in the positioning matrix must cite sources or benchmark results"
+        )
 
     def test_f20_t2_no_fictitious_competitor_flaws(self, repo_root: Path) -> None:
         """Boundary: Asserts matrix does not invent artificial flaws for competitors."""

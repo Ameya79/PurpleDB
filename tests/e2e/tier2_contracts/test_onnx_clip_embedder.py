@@ -154,7 +154,14 @@ class TestFeature10EmbeddingThroughput:
     ) -> None:
         """Boundary: Passing --frames 0 exits with validation error."""
         res = run_isolated_python(["bench/bench_embed.py", "--frames", "0"])
-        assert res.returncode != 0
+        assert res.returncode != 0, "Execution with --frames 0 must exit non-zero"
+        stderr_lower = res.stderr.lower()
+        assert "no such file" not in stderr_lower and "can't open file" not in stderr_lower, (
+            f"bench/bench_embed.py does not exist yet: {res.stderr}"
+        )
+        assert "frames" in stderr_lower and any(k in stderr_lower for k in ["error", "positive", "invalid", "must be"]), (
+            f"Expected frames validation error in stderr, got: {res.stderr}"
+        )
 
     @pytest.mark.xfail(reason="Milestone M2 pending: CPU fallback execution", strict=False)
     def test_f10_t2_cpu_fallback_when_no_gpu(

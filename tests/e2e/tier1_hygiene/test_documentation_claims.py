@@ -87,8 +87,9 @@ class TestFeature21LimitationsAndRAM:
         """Boundary: Verify unmeasured '< 1.5% recall loss' claim is removed from int8 quantization section."""
         lim = repo_root / "docs" / "LIMITATIONS.md"
         content = lim.read_text(encoding="utf-8")
-        assert "< 1.5% recall loss" not in content and "< 1.5%" not in content, (
-            "Unmeasured '< 1.5% recall loss' claim must be removed from LIMITATIONS.md"
+        match = re.search(r"<\s*1\.5\s*\\?%", content)
+        assert match is None, (
+            f"Unmeasured '< 1.5% recall loss' claim found in LIMITATIONS.md: '{match.group(0) if match else ''}'"
         )
 
     @pytest.mark.xfail(reason="Milestone M5 pending: Engine maturity disclosure in README", strict=False)
@@ -111,8 +112,9 @@ class TestFeature22UnmeasuredClaimsReconciliation:
         """Verify README.md does NOT claim '30x write amplification'."""
         readme = repo_root / "README.md"
         content = readme.read_text(encoding="utf-8")
-        assert "30x" not in content.lower() and "30\u00d7" not in content, (
-            "README.md contains unmeasured '30x write amplification' claim"
+        match = re.search(r"30\s*(?:x|\u00d7|\\times)", content, re.IGNORECASE)
+        assert match is None, (
+            f"README.md contains unmeasured '30x write amplification' claim: '{match.group(0) if match else ''}'"
         )
 
     @pytest.mark.xfail(reason="Milestone M5 pending: >97% recall claim qualification", strict=False)
@@ -120,8 +122,9 @@ class TestFeature22UnmeasuredClaimsReconciliation:
         """Verify README.md does NOT claim '> 97% recall' without dataset context."""
         readme = repo_root / "README.md"
         content = readme.read_text(encoding="utf-8")
-        assert "> 97% recall" not in content and ">97% recall" not in content, (
-            "README.md contains unmeasured '> 97% recall' claim"
+        match = re.search(r">\s*97\s*\\?%", content)
+        assert match is None, (
+            f"README.md contains unmeasured '> 97% recall' claim: '{match.group(0) if match else ''}'"
         )
 
     @pytest.mark.xfail(reason="Milestone M5 pending: <1.5% int8 loss claim removal", strict=False)
@@ -129,7 +132,10 @@ class TestFeature22UnmeasuredClaimsReconciliation:
         """Verify docs do NOT claim '< 1.5% int8 recall loss'."""
         lim = repo_root / "docs" / "LIMITATIONS.md"
         content = lim.read_text(encoding="utf-8")
-        assert "< 1.5%" not in content, "docs contain unmeasured '< 1.5%' int8 loss claim"
+        match = re.search(r"<\s*1\.5\s*\\?%", content)
+        assert match is None, (
+            f"docs contain unmeasured '< 1.5%' int8 loss claim: '{match.group(0) if match else ''}'"
+        )
 
     @pytest.mark.xfail(reason="Milestone M5 pending: Ingest throughput and HNSW build throughput separated", strict=False)
     def test_f22_t1_separate_ingest_and_hnsw_throughput(self, repo_root: Path) -> None:

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import gc
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Generator, List, Optional, Tuple
@@ -38,6 +40,66 @@ def remove_dir_with_retries(path: Path, max_attempts: int = 5, delay: float = 0.
         shutil.rmtree(path, ignore_errors=True)
     except Exception:
         pass
+
+
+def wait_for_process_signal(proc: subprocess.Popen, signal: str, timeout: float = 10.0) -> None:
+    """Waits for child process to emit a handshake signal using a non-blocking background reader.
+
+    Cross-platform safe (Windows NTFS pipes and POSIX). Enforces a strict timeout even if the
+    child process blocks or deadlocks prior to emitting output.
+    """
+    out_q: queue.Queue[str] = queue.Queue()
+
+    def _reader() -> None:
+        try:
+            if proc.stdout is not None:
+                for line in iter(proc.stdout.readline, ""):
+                    out_q.put(line)
+                    if signal in line:
+                        break
+        except Exception:
+            pass
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+
+    deadline = time.time() + timeout
+    ready = False
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            # Child exited; drain remaining lines in queue
+            while not out_q.empty():
+                if signal in out_q.get_nowait():
+                    ready = True
+                    break
+            break
+
+        remaining = deadline - time.time()
+        try:
+            line = out_q.get(timeout=min(0.05, max(0.01, remaining)))
+            if signal in line:
+                ready = True
+                break
+        except queue.Empty:
+            continue
+
+    if not ready:
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                stdout, stderr = proc.communicate(timeout=2.0)
+            except Exception:
+                stdout, stderr = "", ""
+            raise TimeoutError(
+                f"Child process (PID {proc.pid}) timed out after {timeout}s waiting for signal '{signal}'.\n"
+                f"Stdout: {stdout}\nStderr: {stderr}"
+            )
+        else:
+            stdout, stderr = proc.communicate()
+            raise RuntimeError(
+                f"Child process (PID {proc.pid}) exited prematurely with code {proc.returncode} before signal '{signal}'.\n"
+                f"Stdout: {stdout}\nStderr: {stderr}"
+            )
 
 
 @pytest.fixture(scope="session")
@@ -124,20 +186,8 @@ def spawn_locking_process(run_isolated_python: Callable[..., subprocess.Complete
         )
         processes.append(proc)
 
-        # Wait for LOCKED signal with timeout
-        start = time.time()
-        ready = False
-        while time.time() - start < 10.0:
-            if proc.stdout and proc.poll() is None:
-                line = proc.stdout.readline()
-                if "LOCKED" in line:
-                    ready = True
-                    break
-            time.sleep(0.05)
-
-        if not ready and proc.poll() is not None:
-            stdout, stderr = proc.communicate()
-            raise RuntimeError(f"Locking process failed to start: {stderr}")
+        # Wait for LOCKED signal using non-blocking threaded queue reader
+        wait_for_process_signal(proc, "LOCKED", timeout=10.0)
 
         return proc
 
@@ -155,10 +205,10 @@ def spawn_locking_process(run_isolated_python: Callable[..., subprocess.Complete
 
 @pytest.fixture
 def spawn_crashing_writer(repo_root: Path):
-    """Spawns an active writer subprocess continuously indexing data to test crash recovery."""
+    """Spawns an active writer or deleter subprocess to test crash recovery."""
     processes: List[subprocess.Popen] = []
 
-    def _spawn(db_path: Path) -> subprocess.Popen:
+    def _spawn(db_path: Path, mode: str = "writer") -> subprocess.Popen:
         env = os.environ.copy()
         bindings_path = str(repo_root / "bindings" / "python")
         existing_pythonpath = env.get("PYTHONPATH", "")
@@ -168,17 +218,32 @@ def spawn_crashing_writer(repo_root: Path):
             else bindings_path
         )
 
-        code = (
-            "import sys, time, purpledb\n"
-            f"db = purpledb.open(r'{db_path}')\n"
-            "sys.stdout.write('WRITER_READY\\n')\n"
-            "sys.stdout.flush()\n"
-            "vid = 0\n"
-            "while True:\n"
-            "    db.add_synthetic_video(f'crash_vid_{vid}', count=5)\n"
-            "    vid += 1\n"
-            "    time.sleep(0.01)\n"
-        )
+        if mode == "deleter":
+            code = (
+                "import sys, time, purpledb\n"
+                f"db = purpledb.open(r'{db_path}')\n"
+                "idx = 0\n"
+                "while True:\n"
+                "    db.delete_video(f'churn_vid_{idx}')\n"
+                "    sys.stdout.write(f'DELETED_{idx}\\n')\n"
+                "    sys.stdout.flush()\n"
+                "    idx += 1\n"
+                "    time.sleep(0.02)\n"
+            )
+            handshake_signal = "DELETED_0"
+        else:
+            code = (
+                "import sys, time, purpledb\n"
+                f"db = purpledb.open(r'{db_path}')\n"
+                "sys.stdout.write('WRITER_READY\\n')\n"
+                "sys.stdout.flush()\n"
+                "vid = 0\n"
+                "while True:\n"
+                "    db.add_synthetic_video(f'crash_vid_{vid}', count=5)\n"
+                "    vid += 1\n"
+                "    time.sleep(0.01)\n"
+            )
+            handshake_signal = "WRITER_READY"
 
         proc = subprocess.Popen(
             [sys.executable, "-c", code],
@@ -190,19 +255,8 @@ def spawn_crashing_writer(repo_root: Path):
         )
         processes.append(proc)
 
-        start = time.time()
-        ready = False
-        while time.time() - start < 10.0:
-            if proc.stdout and proc.poll() is None:
-                line = proc.stdout.readline()
-                if "WRITER_READY" in line:
-                    ready = True
-                    break
-            time.sleep(0.05)
-
-        if not ready and proc.poll() is not None:
-            stdout, stderr = proc.communicate()
-            raise RuntimeError(f"Writer process failed: {stderr}")
+        # Wait for handshake signal using non-blocking threaded queue reader
+        wait_for_process_signal(proc, handshake_signal, timeout=10.0)
 
         return proc
 

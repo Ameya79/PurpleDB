@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import threading
 import time
 from pathlib import Path
 
@@ -107,6 +108,7 @@ class TestRealWorldApplicationWorkflows:
                 top_k=3,
             )
             assert isinstance(refined_hits, list)
+            assert len(refined_hits) > 0, "Temporally constrained query must return at least one matching moment"
             for hit in refined_hits:
                 assert hit.video_id == scene_hit.video_id
                 assert hit.end_sec >= t_start and hit.start_sec <= t_end
@@ -118,7 +120,7 @@ class TestRealWorldApplicationWorkflows:
         execute simultaneous queries with filters. Asserts zero deadlocks, zero exceptions,
         and 100% query success rate.
         """
-        stop_writer = False
+        stop_event = threading.Event()
 
         with purpledb.open(clean_db_dir) as db:
             # Seed with initial data
@@ -126,7 +128,7 @@ class TestRealWorldApplicationWorkflows:
 
             def _writer_task():
                 idx = 0
-                while not stop_writer:
+                while not stop_event.is_set():
                     try:
                         db.add_synthetic_video(f"stream_vid_{idx}", count=2)
                         idx += 1
@@ -148,13 +150,15 @@ class TestRealWorldApplicationWorkflows:
                 writer_future = executor.submit(_writer_task)
                 reader_futures = [executor.submit(_reader_task, i) for i in range(4)]
 
-                # Wait for readers to finish
-                reader_counts = [f.result() for f in reader_futures]
-                assert all(c == 20 for c in reader_counts), "All reader queries must complete successfully"
+                try:
+                    # Wait for readers to finish with bounded timeout
+                    reader_counts = [f.result(timeout=10.0) for f in reader_futures]
+                    assert all(c == 20 for c in reader_counts), "All reader queries must complete successfully"
+                finally:
+                    # Guaranteed writer termination even if reader queries fail or raise exceptions
+                    stop_event.set()
 
-                # Stop writer
-                stop_writer = True
-                writer_res = writer_future.result()
+                writer_res = writer_future.result(timeout=10.0)
                 assert isinstance(writer_res, int) and writer_res > 0, "Writer should successfully ingest videos"
 
     def test_tier4_05_power_loss_and_cold_restart(

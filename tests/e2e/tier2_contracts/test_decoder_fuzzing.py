@@ -137,12 +137,12 @@ class TestFeature15DecoderFuzzing:
         err1, err2 = None, None
         try:
             with purpledb.open(clean_db_dir) as db:
-                pass
+                assert db is not None
         except Exception as e:
             err1 = str(type(e))
         try:
             with purpledb.open(clean_db_dir) as db:
-                pass
+                assert db is not None
         except Exception as e:
             err2 = str(type(e))
         assert err1 == err2

@@ -55,9 +55,9 @@ $RECYCLE.BIN/
 .gemini/rules/
 
 # Test database directories and artifacts
-test_db*
-test_m*
-test_*_dir
-*_test_dir
+/test_db*
+/test_m*
+/test_*_dir
+/*_test_dir
 *.sst
 

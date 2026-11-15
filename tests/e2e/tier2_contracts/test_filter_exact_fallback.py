@@ -28,6 +28,7 @@ class TestFeature12FilterExactFallback:
         with purpledb.open(clean_db_dir) as db:
             db.add_synthetic_video("vid_time", count=10)
             hits = db.search("query", start_sec=2.0, end_sec=5.0, top_k=10)
+            assert len(hits) > 0, "Query with matching time range must return at least one hit"
             for h in hits:
                 # Moment must intersect [2.0, 5.0]
                 assert h.end_sec >= 2.0 and h.start_sec <= 5.0
@@ -43,7 +44,7 @@ class TestFeature12FilterExactFallback:
             hits = db.search("query", video_id="vid_bulk_0", start_sec=1.0, end_sec=2.5, top_k=5)
             # Even if HNSW approximate search misses them due to overfetch post-filtering,
             # fallback exact scan must guarantee returning all matching items
-            assert len(hits) >= 1
+            assert len(hits) == 2, f"Expected exactly 2 hits for selective filter fallback, got {len(hits)}"
             assert all(h.video_id == "vid_bulk_0" for h in hits)
 
     @pytest.mark.xfail(reason="Milestone M3 pending: 100% recall on selective filters", strict=False)
@@ -62,6 +63,7 @@ class TestFeature12FilterExactFallback:
             db.add_synthetic_video("vid_combo_1", count=8)
             db.add_synthetic_video("vid_combo_2", count=8)
             hits = db.search("query", video_id="vid_combo_1", start_sec=2.0, end_sec=4.0, top_k=10)
+            assert len(hits) > 0, "Combined filter query must return matching hits"
             for h in hits:
                 assert h.video_id == "vid_combo_1"
                 assert h.end_sec >= 2.0 and h.start_sec <= 4.0
@@ -80,8 +82,8 @@ class TestFeature12FilterExactFallback:
             try:
                 hits = db.search("query", start_sec=50.0, end_sec=10.0, top_k=5)
                 assert hits == []
-            except ValueError:
-                pass
+            except ValueError as exc:
+                assert exc is not None
 
     def test_f12_t2_point_in_time_window(self, clean_db_dir: Path) -> None:
         """Boundary: Point in time window start_sec == end_sec queries exact timestamp."""

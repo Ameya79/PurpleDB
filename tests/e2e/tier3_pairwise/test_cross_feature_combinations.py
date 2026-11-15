@@ -96,17 +96,33 @@ class TestCrossFeatureCombinations:
         self, clean_db_dir: Path, spawn_crashing_writer
     ) -> None:
         """Pairwise F14+F13: Process dies during cascading delete; tombstones persist on restart."""
+        # 1. Seed database with multiple videos
         with purpledb.open(clean_db_dir) as db:
-            db.add_synthetic_video("vid_del_1", count=4)
-            db.add_synthetic_video("vid_del_2", count=4)
-            db.delete_video("vid_del_1")
+            for i in range(10):
+                db.add_synthetic_video(f"churn_vid_{i}", count=4)
             db.sync()
+            assert db.stats().num_videos == 10
 
-        # Reopen and assert deleted video never reappears
+        # 2. Spawn deleter process continuously deleting videos, which handshakes after churn_vid_0
+        proc = spawn_crashing_writer(clean_db_dir, mode="deleter")
+        time.sleep(0.1)
+        # Abrupt power loss / crash mid-delete churn
+        proc.kill()
+        proc.wait(timeout=3.0)
+
+        # 3. Post-crash reopen: WAL replay recovers tombstones cleanly
         with purpledb.open(clean_db_dir) as db:
-            assert db.stats().num_videos == 1
-            hits = db.search("test", video_id="vid_del_1", top_k=5)
-            assert len(hits) == 0
+            stats = db.stats()
+            assert stats.num_videos < 10, "Deleted video count must be decremented after crash recovery"
+            assert stats.num_videos >= 1, "Not all videos were deleted before crash"
+
+            # Confirmed deleted video never surfaces
+            hits_del = db.search("test", video_id="churn_vid_0", top_k=5)
+            assert len(hits_del) == 0, "Deleted video moments must not surface after crash recovery"
+
+            # Survived video remains retrievable
+            hits_survived = db.search("test", video_id="churn_vid_9", top_k=5)
+            assert len(hits_survived) > 0, "Non-deleted videos must remain retrievable"
 
     @pytest.mark.m4
     @pytest.mark.xfail(reason="Milestone M4 pending: Benchmark script embedder flag", strict=False)
@@ -132,7 +148,7 @@ class TestCrossFeatureCombinations:
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
             futures = [executor.submit(_try_open) for _ in range(4)]
-            results = [f.result() for f in futures]
+            results = [f.result(timeout=10.0) for f in futures]
             # All must fail without deadlock
             assert all(r is False for r in results)
 

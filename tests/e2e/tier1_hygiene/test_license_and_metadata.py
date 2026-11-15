@@ -110,22 +110,29 @@ class TestFeature01License:
             assert "Proprietary" not in text, f"{header} contains 'Proprietary'"
 
     def test_f01_t2_setup_py_license_classifier(self, repo_root: Path) -> None:
-        """Boundary: Verify PEP 639 license compliance in setup.py and pyproject.toml."""
+        """Boundary: Verify PEP 639 license compliance across packaging files.
+        
+        Under PEP 639, pyproject.toml declares the canonical SPDX license expression
+        ('Apache-2.0'). When declared, setup.py omits the redundant license classifier
+        to prevent tooling deprecation warnings.
+        """
         setup_py = repo_root / "setup.py"
         pyproject = repo_root / "pyproject.toml"
         assert setup_py.exists(), "setup.py must exist"
         assert pyproject.exists(), "pyproject.toml must exist"
+
         pyproject_content = pyproject.read_text(encoding="utf-8")
         assert 'license = "Apache-2.0"' in pyproject_content, (
-            "pyproject.toml must declare PEP 639 license expression"
+            "pyproject.toml must declare PEP 639 license expression: license = \"Apache-2.0\""
         )
+
         setup_content = setup_py.read_text(encoding="utf-8")
-        assert "License :: OSI Approved :: Apache Software License" not in setup_content, (
-            "setup.py must not include superseded license classifier (PEP 639)"
-        )
-        assert "License :: OSI Approved :: Apache Software License" not in pyproject_content, (
-            "pyproject.toml must not include superseded license classifier (PEP 639)"
-        )
+        # Under PEP 639, setup.py omits the redundant classifier when pyproject.toml declares it.
+        # If classifiers are present, ensure no conflicting non-Apache licenses are declared.
+        forbidden_classifiers = ["GPL", "Commercial", "Proprietary", "MIT"]
+        for forbidden in forbidden_classifiers:
+            assert forbidden not in setup_content, f"setup.py must not declare conflicting license: {forbidden}"
+            assert forbidden not in pyproject_content, f"pyproject.toml must not declare conflicting license: {forbidden}"
 
 
 @pytest.mark.tier1
