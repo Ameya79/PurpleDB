@@ -1,7 +1,7 @@
 #include "core/vector/delete_bitmap.h"
 
 #include <vector>
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 namespace purpledb {
 namespace test {

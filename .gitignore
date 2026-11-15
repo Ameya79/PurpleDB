@@ -56,5 +56,8 @@ $RECYCLE.BIN/
 
 # Test database directories and artifacts
 test_db*
-test_m4_model*
+test_m*
+test_*_dir
+*_test_dir
+*.sst
 

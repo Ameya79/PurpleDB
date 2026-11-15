@@ -3,7 +3,7 @@
 #include <cmath>
 #include <random>
 #include <vector>
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 namespace purpledb {
 namespace test {

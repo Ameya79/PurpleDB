@@ -75,11 +75,9 @@ setup(
     ext_modules=[CMakeExtension("purpledb._purpledb")],
     cmdclass={"build_ext": CMakeBuild},
     python_requires=">=3.9",
-    license="Apache-2.0",
     classifiers=[
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
-        "License :: OSI Approved :: Apache Software License",
         "Programming Language :: Python :: 3",
         "Programming Language :: C++",
         "Topic :: Database",

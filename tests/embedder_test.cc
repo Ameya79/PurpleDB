@@ -1,7 +1,7 @@
 #include "core/embed/api_adapter.h"
 #include "core/embed/local_embedder.h"
 #include "core/vector/distance.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <cmath>
 #include <vector>

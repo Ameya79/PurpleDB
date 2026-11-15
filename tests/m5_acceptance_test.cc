@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 #include "core/storage/env.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 namespace purpledb {
 namespace test {

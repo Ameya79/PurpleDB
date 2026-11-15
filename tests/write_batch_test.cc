@@ -1,5 +1,5 @@
 #include "purpledb/write_batch.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <map>
 #include <string>

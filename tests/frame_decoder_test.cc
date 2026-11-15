@@ -1,5 +1,6 @@
 #include "core/pipeline/frame_decoder.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 namespace purpledb {
 namespace test {

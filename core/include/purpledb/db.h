@@ -3,8 +3,6 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include "core/storage/cache.h"
-#include "core/storage/env.h"
 #include "purpledb/filter_policy.h"
 #include "purpledb/iterator.h"
 #include "purpledb/slice.h"
@@ -13,7 +11,13 @@
 
 namespace purpledb {
 
+class Cache;
+class Env;
+
 struct Options {
+  // Construct default options.
+  Options();
+
   // Create database files and directory if they do not exist.
   bool create_if_missing{true};
 
@@ -21,7 +25,7 @@ struct Options {
   bool error_if_exists{false};
 
   // Environment to use for filesystem and OS operations.
-  Env* env{Env::Default()};
+  Env* env{nullptr};
 
   // Whether all writes are synchronously flushed and fsynced by default.
   bool sync{false};

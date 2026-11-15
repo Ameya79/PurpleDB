@@ -1,7 +1,8 @@
 #include "purpledb/purpledb_c.h"
 #include "core/query/query_engine.h"
 #include "core/embed/local_embedder.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 #include <atomic>
 #include <cstring>

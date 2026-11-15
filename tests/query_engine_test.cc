@@ -1,7 +1,8 @@
 #include "core/query/query_engine.h"
 #include "core/embed/local_embedder.h"
 #include "core/pipeline/frame_decoder.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 #include <vector>
 

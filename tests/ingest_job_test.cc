@@ -1,7 +1,8 @@
 #include "core/pipeline/ingest_job.h"
 #include "core/embed/local_embedder.h"
+#include "core/storage/env.h"
 #include "core/vector/vector_index.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <vector>
 

@@ -54,6 +54,7 @@ set(PURPLEDB_CORE_SOURCES
   core/storage/cache.cc
   core/storage/compaction.cc
   core/storage/crc32c.cc
+  core/storage/db.cc
   core/storage/db_impl.cc
   core/storage/db_iter.cc
   core/storage/env.cc
@@ -203,7 +204,6 @@ target_link_libraries(purpledb_tests PRIVATE purpledb_core Threads::Threads)
 target_include_directories(purpledb_tests PRIVATE
   core/include
   core
-  .
 )
 
 add_test(NAME purpledb_tests COMMAND purpledb_tests)
