@@ -52,7 +52,7 @@ $RECYCLE.BIN/
 .vscode/
 
 # Gemini internal rules
-.gemini/rules/
+.gemini/
 
 # Test database directories and artifacts
 /test_db*
@@ -60,4 +60,3 @@ $RECYCLE.BIN/
 /test_*_dir
 /*_test_dir
 *.sst
-
