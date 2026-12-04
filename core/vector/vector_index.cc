@@ -120,7 +120,12 @@ Status VectorIndex::Recover() {
   bool existing_segment = env->FileExists(segment_path);
   bool resume = false;
   VectorSegmentHeader header;
+  uint64_t original_bytes = 0;
   if (existing_segment) {
+    s = env->GetFileSize(segment_path, &original_bytes);
+    if (!s.ok()) return s;
+  }
+  if (existing_segment && (next_vector_id_ || original_bytes >= VectorSegmentHeader::kHeaderSize)) {
     std::unique_ptr<VectorSegmentReader> reader;
     s = VectorSegmentReader::Open(env, segment_path, &reader);
     if (!s.ok()) return s;
@@ -128,10 +133,7 @@ Status VectorIndex::Recover() {
     if (header.dim != options_.dim || header.dtype != options_.dtype || header.metric != options_.metric) {
       return Status::Corruption("Vector segment format differs from database model");
     }
-    uint64_t bytes;
-    s = env->GetFileSize(segment_path, &bytes);
-    if (!s.ok()) return s;
-    resume = reader->ValidBytes() == bytes && reader->VectorCount() == next_vector_id_;
+    resume = reader->ValidBytes() == original_bytes && reader->VectorCount() == next_vector_id_;
     s = reader->ReadAllVectors(&flat_vectors_);
     if (!s.ok()) return s;
   }
@@ -151,25 +153,23 @@ Status VectorIndex::Recover() {
     s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
   } else {
     // Keep the original segment until its recovered prefix is durable.
-    const std::string destination = existing_segment ? segment_path + ".recovering" : segment_path;
+    const std::string destination = segment_path + ".recovering";
     s = VectorSegmentWriter::Create(env, destination, options_.dim, options_.dtype, options_.metric,
                                     options_.chunk_size, options_.model_id, &segment_writer_);
     if (!s.ok()) return s;
-    if (existing_segment) {
-      for (size_t i = 0; i < recovered_vec_count; ++i) {
-        s = segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
-        if (!s.ok()) return s;
-      }
-      s = segment_writer_->Sync();
+    for (size_t i = 0; i < recovered_vec_count; ++i) {
+      s = segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
       if (!s.ok()) return s;
-      header = segment_writer_->header();
-      s = segment_writer_->Close();
-      if (!s.ok()) return s;
-      segment_writer_.reset();
-      s = env->RenameFile(destination, segment_path);
-      if (!s.ok()) return s;
-      s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
     }
+    s = segment_writer_->Sync();
+    if (!s.ok()) return s;
+    header = segment_writer_->header();
+    s = segment_writer_->Close();
+    if (!s.ok()) return s;
+    segment_writer_.reset();
+    s = env->RenameFile(destination, segment_path);
+    if (!s.ok()) return s;
+    s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
   }
   if (!s.ok()) return s;
 
