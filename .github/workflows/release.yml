@@ -36,6 +36,7 @@ jobs:
 
       - name: Build wheels via cibuildwheel
         env:
+          CIBW_ENVIRONMENT_MACOS: "CMAKE_BUILD_PARALLEL_LEVEL=3 MACOSX_DEPLOYMENT_TARGET=11.0"
           CIBW_ENVIRONMENT: "CMAKE_BUILD_PARALLEL_LEVEL=3"
         uses: pypa/cibuildwheel@v3.3.1
 
