@@ -95,9 +95,10 @@ jobs:
       - name: Test packed npm client
         run: |
           npm pack ./bindings/node
-          npm install --no-save --ignore-scripts ./purpledb-*.tgz
-          node --test tests/node/client.test.cjs
-          rm -f ./purpledb-*.tgz
+          npm_tmp="${RUNNER_TEMP:-/tmp}/npm-test"
+          npm install --prefix "$npm_tmp" --no-save --ignore-scripts ./purpledb-*.tgz
+          NODE_PATH="$npm_tmp/node_modules" node --test tests/node/client.test.cjs
+          rm -rf "$npm_tmp" ./purpledb-*.tgz
 
       - name: Run Python Unit Tests
         run: pytest -v tests/python

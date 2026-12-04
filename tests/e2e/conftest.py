@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import importlib.util
 import os
 import queue
 import shutil
@@ -16,10 +17,16 @@ from typing import Any, Callable, Generator, List, Optional, Tuple
 
 import pytest
 
-# Ensure bindings/python is in sys.path before root directory to prevent namespace collisions
+# Prefer in-place builds when present; otherwise avoid shadowing compiled wheel/site-packages installs.
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PYTHON_BINDINGS_DIR = REPO_ROOT / "bindings" / "python"
-if str(PYTHON_BINDINGS_DIR) not in sys.path:
+_has_inplace_ext = any((PYTHON_BINDINGS_DIR / "purpledb").glob("_purpledb*"))
+_has_installed_ext = False
+try:
+    _has_installed_ext = importlib.util.find_spec("purpledb._purpledb") is not None
+except Exception:
+    _has_installed_ext = False
+if str(PYTHON_BINDINGS_DIR) not in sys.path and (_has_inplace_ext or not _has_installed_ext):
     sys.path.insert(0, str(PYTHON_BINDINGS_DIR))
 
 
