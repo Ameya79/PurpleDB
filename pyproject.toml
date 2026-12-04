@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "cmake>=3.16", "wheel", "pybind11>=2.10.0"]
+requires = ["setuptools>=77", "cmake>=3.16", "wheel", "pybind11>=3.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -37,7 +37,7 @@ Repository = "https://github.com/Ameya79/PurpleDB.git"
 Issues = "https://github.com/Ameya79/PurpleDB/issues"
 
 [tool.cibuildwheel]
-build = "cp39-* cp310-* cp311-* cp312-*"
+build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* pp* *_i686"
 test-command = "python -m pytest -o pythonpath= {package}/tests/python --ignore={package}/tests/python/test_real_embeddings.py"
 test-requires = ["pytest", "psutil"]
@@ -46,7 +46,7 @@ test-requires = ["pytest", "psutil"]
 archs = ["x86_64"]
 
 [tool.cibuildwheel.macos]
-archs = ["x86_64", "arm64"]
+archs = ["native"] # Native x86_64 and arm64 macOS runners
 
 [tool.cibuildwheel.windows]
 archs = ["AMD64"]
