@@ -1,5 +1,5 @@
 #include "purpledb/slice.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <sstream>
 

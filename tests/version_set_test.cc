@@ -1,7 +1,7 @@
 #include "core/storage/version_set.h"
 #include "core/storage/env.h"
 #include "core/storage/filename.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 

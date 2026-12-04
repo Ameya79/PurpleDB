@@ -1,5 +1,6 @@
 #include "core/pipeline/ingest_job.h"
 
+#include <cmath>
 #include <cstring>
 #include "core/query/moment_metadata.h"
 #include "core/storage/crc32c.h"
@@ -114,6 +115,14 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
     if (out_moments_count) *out_moments_count = 0;
     return Status::OK();
   }
+  for (const auto& frame : frames) {
+    if (!std::isfinite(frame.timestamp_sec) || frame.timestamp_sec < 0.0) {
+      return Status::InvalidArgument("Frame timestamp must be finite and non-negative");
+    }
+  }
+  if (!embedder_ || embedder_->dim() <= 0) {
+    return Status::InvalidArgument("Embedder dimension must be positive");
+  }
 
   // Check existing job state
   JobState job;
@@ -167,6 +176,12 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
       index_->db()->Put(Slice("j" + video_id), Slice(job.Serialize()));
       return s;
     }
+    const size_t dim = static_cast<size_t>(embedder_->dim());
+    if (matrix.size() != batch_images.size() * dim) {
+      job.status = JobStatus::kFailed;
+      index_->db()->Put(Slice("j" + video_id), Slice(job.Serialize()));
+      return Status::InvalidArgument("Embedder returned embedding matrix of unexpected size");
+    }
 
     // Detect moments in batch
     std::vector<Moment> batch_moments;
@@ -195,7 +210,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
       meta.end_sec = m.end_sec;
       meta.thumbnail_path = "";
       meta.caption = "";
-      index_->db()->Put(Slice("info:" + m_key), Slice(meta.Serialize()));
+      s = index_->db()->Put(Slice("info:" + m_key), Slice(meta.Serialize()));
+      if (!s.ok()) return s;
 
       job.moments_count++;
     }
@@ -208,7 +224,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
     if (!s.ok()) {
       return s;
     }
-    index_->Sync();
+    s = index_->Sync();
+    if (!s.ok()) return s;
 
     // Check fault injection hook (for crash testing)
     if (options_.fault_hook && !options_.fault_hook(batch_num, batch_moments.size())) {
@@ -223,7 +240,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
   if (!s.ok()) {
     return s;
   }
-  index_->Sync();
+  s = index_->Sync();
+  if (!s.ok()) return s;
 
   if (out_moments_count) {
     *out_moments_count = job.moments_count;

@@ -1,5 +1,6 @@
 #include "purpledb/db.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 #include <map>
 #include <random>

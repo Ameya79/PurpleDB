@@ -1,7 +1,7 @@
 #include "core/storage/merger.h"
 #include "core/storage/snapshot.h"
 #include "purpledb/iterator.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <map>
 #include <memory>

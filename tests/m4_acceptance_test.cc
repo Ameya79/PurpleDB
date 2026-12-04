@@ -4,7 +4,7 @@
 #include "core/storage/env.h"
 #include "core/storage/filename.h"
 #include "purpledb/filter_policy.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <chrono>
 #include <map>

@@ -49,6 +49,7 @@ class DBImpl : public DB {
   Options options_;
   std::string dbname_;
   Env* env_;
+  FileLock* db_lock_{nullptr};
 
   std::mutex mutex_;
   std::condition_variable bg_cv_;
@@ -56,6 +57,7 @@ class DBImpl : public DB {
   bool shutting_down_{false};
   bool bg_compaction_scheduled_{false};
   bool recovered_{false};
+  Status bg_error_;
   std::unique_ptr<VersionSet> versions_;
   std::unique_ptr<MemTable> mem_;
   std::unique_ptr<MemTable> imm_;

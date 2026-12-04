@@ -51,5 +51,12 @@ $RECYCLE.BIN/
 .idea/
 .vscode/
 
-# Gemini agent rules
+# Gemini internal rules
 .gemini/
+
+# Test database directories and artifacts
+/test_db*
+/test_m*
+/test_*_dir
+/*_test_dir
+*.sst

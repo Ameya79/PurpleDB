@@ -133,7 +133,7 @@ unsigned int WalReader::ReadPhysicalRecord(Slice* result) {
     const uint32_t length = DecodeFixed32(header + 4);
     const unsigned int type = static_cast<uint8_t>(header[8]);
 
-    if (kHeaderSize + length > buffer_.size()) {
+    if (length > buffer_.size() - kHeaderSize) {
       size_t drop_size = buffer_.size();
       buffer_.clear();
       ReportCorruption(drop_size, "truncated record at end of block");

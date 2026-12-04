@@ -1,5 +1,5 @@
 #include "util/coding.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <random>
 #include <vector>

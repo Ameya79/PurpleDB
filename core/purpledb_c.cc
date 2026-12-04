@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/query/query_engine.h"
 
 using namespace purpledb;
@@ -83,10 +83,10 @@ int pdb_open_with_options(const char* dbname,
       }
     }
 
-    // Default to LocalEmbedder
-    LocalEmbedderOptions emb_opts;
+    // Default to MockEmbedder
+    MockEmbedderOptions emb_opts;
     emb_opts.dim = 32;
-    auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+    auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
     std::unique_ptr<QueryEngine> engine;
     Status s = QueryEngine::Open(std::string(dbname), embedder, q_opts, &engine);
@@ -298,6 +298,29 @@ int pdb_delete_video(pdb_t* db, const char* video_id) {
     return PDB_ERROR;
   } catch (...) {
     SetLastError("Unknown C++ exception in pdb_delete_video");
+    return PDB_ERROR;
+  }
+}
+
+int pdb_vacuum(pdb_t* db) {
+  ClearLastError();
+  if (!db || !db->engine) {
+    SetLastError("Invalid argument in pdb_vacuum");
+    return PDB_INVALID_ARGUMENT;
+  }
+
+  try {
+    Status s = db->engine->Vacuum();
+    if (!s.ok()) {
+      SetLastError(s.ToString());
+      return PDB_ERROR;
+    }
+    return PDB_OK;
+  } catch (const std::exception& e) {
+    SetLastError(std::string("Exception in pdb_vacuum: ") + e.what());
+    return PDB_ERROR;
+  } catch (...) {
+    SetLastError("Unknown C++ exception in pdb_vacuum");
     return PDB_ERROR;
   }
 }

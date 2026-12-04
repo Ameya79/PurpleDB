@@ -1,6 +1,6 @@
 #include "core/storage/block.h"
 #include "core/storage/block_builder.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 #include <vector>

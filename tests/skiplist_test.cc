@@ -1,6 +1,6 @@
 #include "core/storage/skiplist.h"
 #include "core/util/arena.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <set>
 #include <thread>

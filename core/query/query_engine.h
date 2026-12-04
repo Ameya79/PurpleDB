@@ -112,6 +112,9 @@ class QueryEngine {
   // Flush memory tables and sync to durable disk
   Status Sync();
 
+  // Rebuild vector index omitting tombstones and compact LSM store
+  Status Vacuum();
+
   // Accessors
   VectorIndex* index() const { return index_.get(); }
   Embedder* embedder() const { return embedder_.get(); }

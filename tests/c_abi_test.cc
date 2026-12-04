@@ -1,5 +1,5 @@
 #include "purpledb/purpledb_c.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 #include "core/storage/env.h"
 
 #include <cstring>

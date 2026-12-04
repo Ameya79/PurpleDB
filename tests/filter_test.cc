@@ -1,6 +1,6 @@
 #include "purpledb/filter_policy.h"
 #include "core/storage/filter_block.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <cstdio>
 #include <string>

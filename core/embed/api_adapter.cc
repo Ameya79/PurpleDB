@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <sstream>
 #include <thread>
 #include "core/vector/distance.h"
@@ -10,6 +11,32 @@
 namespace purpledb {
 
 namespace {
+
+std::string EscapeJsonString(const std::string& input) {
+  std::string out;
+  out.reserve(input.size() + 8);
+  for (unsigned char c : input) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  return out;
+}
 
 // Default stub transport when none is provided
 class DefaultStubTransport : public HttpTransport {
@@ -45,7 +72,7 @@ std::vector<std::vector<float>> ParseEmbeddings(const std::string& body, int exp
       std::string token;
       while (std::getline(ss, token, ',')) {
         // Strip whitespace and quotes
-        token.erase(std::remove_if(token.begin(), token.end(), [](char c) {
+        token.erase(std::remove_if(token.begin(), token.end(), [](unsigned char c) {
           return std::isspace(c) || c == '"' || c == '\'';
         }), token.end());
         if (!token.empty()) {
@@ -90,10 +117,12 @@ ApiEmbedder::ApiEmbedder(const ApiAdapterOptions& options)
 }
 
 ApiAdapterStats ApiEmbedder::GetStats() const {
+  std::lock_guard<std::mutex> lock(mu_);
   return stats_;
 }
 
 void ApiEmbedder::ResetStats() {
+  std::lock_guard<std::mutex> lock(mu_);
   stats_ = ApiAdapterStats{};
 }
 
@@ -116,7 +145,10 @@ int ApiEmbedder::ComputeBackoffMs(int attempt, const std::string& retry_after) {
 
 Status ApiEmbedder::ExecuteWithRetry(const std::string& payload,
                                      std::string* out_response) {
-  stats_.total_requests++;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    stats_.total_requests++;
+  }
   int attempt = 0;
 
   while (attempt <= options_.max_retries) {
@@ -130,14 +162,15 @@ Status ApiEmbedder::ExecuteWithRetry(const std::string& payload,
 
     // Rate Limit (HTTP 429)
     if (resp.status_code == 429) {
-      stats_.rate_limit_hits++;
-
-      if (attempt == options_.max_retries) {
-        stats_.total_failures++;
-        return Status::IOError("HTTP 429: Rate limit exceeded after maximum retries");
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        stats_.rate_limit_hits++;
+        if (attempt == options_.max_retries) {
+          stats_.total_failures++;
+          return Status::IOError("HTTP 429: Rate limit exceeded after maximum retries");
+        }
+        stats_.total_retries++;
       }
-
-      stats_.total_retries++;
       int delay = ComputeBackoffMs(attempt, resp.retry_after);
       sleeper_(delay);
       attempt++;
@@ -146,14 +179,16 @@ Status ApiEmbedder::ExecuteWithRetry(const std::string& payload,
 
     // Transient Server Error (HTTP 500, 502, 503, 504)
     if (resp.status_code >= 500 && resp.status_code <= 504) {
-      if (attempt == options_.max_retries) {
-        stats_.total_failures++;
-        return Status::IOError("HTTP " + std::to_string(resp.status_code) +
-                               ": Server unavailable after maximum retries (" +
-                               resp.error_message + ")");
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (attempt == options_.max_retries) {
+          stats_.total_failures++;
+          return Status::IOError("HTTP " + std::to_string(resp.status_code) +
+                                 ": Server unavailable after maximum retries (" +
+                                 resp.error_message + ")");
+        }
+        stats_.total_retries++;
       }
-
-      stats_.total_retries++;
       int delay = ComputeBackoffMs(attempt, resp.retry_after);
       sleeper_(delay);
       attempt++;
@@ -161,12 +196,18 @@ Status ApiEmbedder::ExecuteWithRetry(const std::string& payload,
     }
 
     // Non-retryable client error (HTTP 400, 401, 403, 404, etc.)
-    stats_.total_failures++;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      stats_.total_failures++;
+    }
     return Status::InvalidArgument("HTTP " + std::to_string(resp.status_code) +
                                    ": " + resp.error_message);
   }
 
-  stats_.total_failures++;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    stats_.total_failures++;
+  }
   return Status::IOError("Request failed after maximum retries");
 }
 
@@ -186,7 +227,8 @@ Status ApiEmbedder::EmbedImages(const std::vector<ImageRef>& images,
     size_t current_chunk = end - start;
 
     // Construct JSON payload
-    std::string payload = "{\"model\":\"" + options_.model_id + "\",\"type\":\"image\",\"count\":" +
+    std::string payload = "{\"model\":\"" + EscapeJsonString(options_.model_id) +
+                          "\",\"type\":\"image\",\"count\":" +
                           std::to_string(current_chunk) + "}";
 
     std::string response;
@@ -210,6 +252,7 @@ Status ApiEmbedder::EmbedImages(const std::vector<ImageRef>& images,
                          chunk_vectors[i].begin(),
                          chunk_vectors[i].end());
     }
+    std::lock_guard<std::mutex> lock(mu_);
     stats_.total_images_embedded += current_chunk;
   }
 
@@ -221,8 +264,9 @@ Status ApiEmbedder::EmbedText(const std::string& text,
   out_vector->clear();
   out_vector->resize(options_.dim, 0.0f);
 
-  std::string payload = "{\"model\":\"" + options_.model_id + "\",\"type\":\"text\",\"text\":\"" +
-                        text + "\"}";
+  std::string payload = "{\"model\":\"" + EscapeJsonString(options_.model_id) +
+                        "\",\"type\":\"text\",\"text\":\"" +
+                        EscapeJsonString(text) + "\"}";
 
   std::string response;
   Status s = ExecuteWithRetry(payload, &response);
@@ -239,7 +283,10 @@ Status ApiEmbedder::EmbedText(const std::string& text,
     NormalizeVector(out_vector->data(), options_.dim);
   }
 
-  stats_.total_texts_embedded++;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    stats_.total_texts_embedded++;
+  }
   return Status::OK();
 }
 

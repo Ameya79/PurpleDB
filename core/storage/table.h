@@ -48,12 +48,13 @@ class Table {
   const FilterBlockReader* filter_reader() const { return filter_reader_.get(); }
 
  private:
-  Table(std::unique_ptr<RandomAccessFile> file, Footer footer,
+  Table(std::unique_ptr<RandomAccessFile> file, uint64_t file_size, Footer footer,
         std::unique_ptr<Block> index_block,
         std::unique_ptr<char[]> filter_data,
         std::unique_ptr<FilterBlockReader> filter_reader);
 
   std::unique_ptr<RandomAccessFile> file_;
+  uint64_t file_size_;
   Footer footer_;
   std::unique_ptr<Block> index_block_;
   std::unique_ptr<char[]> filter_data_;
