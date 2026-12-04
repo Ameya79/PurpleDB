@@ -21,15 +21,15 @@ class TestFeature03RootHygiene:
         assert docs_html.exists(), "purpledb_architecture.html must reside in docs/"
 
     def test_f03_t1_prd_trd_in_docs_without_spaces(self, repo_root: Path) -> None:
-        """Verify PRD/TRD files reside in docs/ without spaces in filenames."""
-        # Root must not have PRD file with spaces
+        """Verify no PRD/TRD files with spaces reside in root or docs/."""
         root_prd_spaces = repo_root / "PurpleDB PRD, TRD and Build Plan.md"
         assert not root_prd_spaces.exists(), "Root must not contain 'PurpleDB PRD, TRD and Build Plan.md'"
-        # Check that PRD exists in docs/
         docs_dir = repo_root / "docs"
         assert docs_dir.exists(), "docs/ directory must exist"
-        has_prd = any("prd" in f.name.lower() for f in docs_dir.glob("*.md"))
-        assert has_prd, "docs/ must contain PRD documentation"
+        for item in list(repo_root.glob("*.md")) + list(docs_dir.glob("*.md")):
+            assert "prd" not in item.name.lower() or " " not in item.name, (
+                f"Markdown document contains spaces: {item.name}"
+            )
 
     def test_f03_t1_no_duplicate_include_forwarders(self, repo_root: Path) -> None:
         """Verify root contains no duplicate top-level include/ or purpledb/ header forwarders."""

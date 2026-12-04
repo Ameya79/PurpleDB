@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <utility>
@@ -108,6 +109,7 @@ class ApiEmbedder : public Embedder {
   int ComputeBackoffMs(int attempt, const std::string& retry_after);
 
   ApiAdapterOptions options_;
+  mutable std::mutex mu_;
   mutable ApiAdapterStats stats_;
   std::function<void(int ms)> sleeper_;
   std::mt19937 rng_;

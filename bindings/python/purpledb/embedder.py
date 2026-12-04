@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import math
 import os
 from pathlib import Path
@@ -75,12 +76,19 @@ class OnnxClipEmbedder(Embedder):
 
         from fastembed import ImageEmbedding, TextEmbedding
 
-        self._image_model = ImageEmbedding(
-            model_name=vision_model_name, cache_dir=self._cache_dir
+        has_hf_snapshot = (
+            (Path(self._cache_dir) / "models--Qdrant--clip-ViT-B-32-vision").exists()
+            and (Path(self._cache_dir) / "models--Qdrant--clip-ViT-B-32-text").exists()
         )
-        self._text_model = TextEmbedding(
-            model_name=text_model_name, cache_dir=self._cache_dir
-        )
+        kwargs = {"cache_dir": self._cache_dir}
+        if has_hf_snapshot:
+            kwargs["local_files_only"] = True
+        try:
+            self._image_model = ImageEmbedding(model_name=vision_model_name, **kwargs)
+            self._text_model = TextEmbedding(model_name=text_model_name, **kwargs)
+        except TypeError:
+            self._image_model = ImageEmbedding(model_name=vision_model_name, cache_dir=self._cache_dir)
+            self._text_model = TextEmbedding(model_name=text_model_name, cache_dir=self._cache_dir)
 
     def embed_text(self, text: str) -> List[float]:
         """Embeds natural language query into 512-dim unit L2-normalized float vector."""
@@ -100,6 +108,8 @@ class OnnxClipEmbedder(Embedder):
 
     def embed_image(self, rgb_data: bytes, width: int, height: int) -> List[float]:
         """Embeds raw RGB byte buffer (width x height x 3) into 512-dim unit vector."""
+        if width <= 0 or height <= 0:
+            raise ValueError(f"Expected positive image dimensions, got {width}x{height}.")
         expected_len = width * height * 3
         if len(rgb_data) != expected_len:
             raise ValueError(
@@ -128,7 +138,11 @@ class OnnxClipEmbedder(Embedder):
             if isinstance(img, Image.Image):
                 pil_images.append(img.convert("RGB") if img.mode != "RGB" else img)
             elif isinstance(img, (bytes, bytearray)):
-                pil_images.append(Image.frombytes("RGB", (224, 224), bytes(img)))
+                raw_bytes = bytes(img)
+                if len(raw_bytes) == 224 * 224 * 3:
+                    pil_images.append(Image.frombytes("RGB", (224, 224), raw_bytes))
+                else:
+                    pil_images.append(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
             elif isinstance(img, (str, Path)):
                 pil_images.append(Image.open(img).convert("RGB"))
             else:

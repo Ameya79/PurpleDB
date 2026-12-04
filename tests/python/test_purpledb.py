@@ -182,6 +182,85 @@ class TestPurpleDB(unittest.TestCase):
             with self.assertRaises(ValueError):
                 db2.search_by_image(tiny_buffer, width=224, height=224, channels=3)
 
+    def test_readme_filter_dict_and_high_level_image_search(self):
+        import io
+        import numpy as np
+        from PIL import Image
+
+        img_path = os.path.join(self.temp_dir, "query frame.png")
+        img = Image.new("RGB", (64, 64), color=(220, 40, 40))
+        img.save(img_path)
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        encoded_png = buf.getvalue()
+
+        with purpledb.open(self.temp_dir, dim=32) as db:
+            db.add_synthetic_video("vid_a", count=10, fps=1.0)
+            db.add_synthetic_video("vid_b", count=10, fps=1.0)
+
+            hits = db.search("red", top_k=5, filter={"video_id": "vid_a", "start_sec": 0.0, "end_sec": 5.0})
+            self.assertGreater(len(hits), 0)
+            self.assertTrue(all(h.video_id == "vid_a" for h in hits))
+
+            for query_img in (img_path, img, np.asarray(img), encoded_png):
+                img_hits = db.search_by_image(query_img, top_k=3)
+                self.assertGreater(len(img_hits), 0)
+                self.assertLessEqual(len(img_hits), 3)
+
+            with self.assertRaises(ValueError):
+                db.add_decoded_frames("bad_ts", [(bytes(16 * 16 * 3), -1.0)], 16, 16)
+            with self.assertRaises(ValueError):
+                db.add_decoded_frames("bad_ts", [(bytes(16 * 16 * 3), float("nan"))], 16, 16)
+
+    def test_real_ffmpeg_ingestion_special_filename_and_concurrent_stress(self):
+        import concurrent.futures
+        import shutil as _shutil
+        import subprocess
+
+        ffmpeg_exe = os.environ.get("PURPLEDB_FFMPEG_PATH") or _shutil.which("ffmpeg")
+        if not ffmpeg_exe:
+            try:
+                import imageio_ffmpeg
+                ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                ffmpeg_exe = None
+
+        with purpledb.open(self.temp_dir, dim=32, fps=2.0) as db:
+            if ffmpeg_exe and os.path.exists(ffmpeg_exe):
+                old_ffmpeg = os.environ.get("PURPLEDB_FFMPEG_PATH")
+                os.environ["PURPLEDB_FFMPEG_PATH"] = ffmpeg_exe
+                try:
+                    vid_path = os.path.join(self.temp_dir, "sample 'clip' (red) test.mp4")
+                    subprocess.run(
+                        [
+                            ffmpeg_exe, "-nostdin", "-loglevel", "error", "-y",
+                            "-f", "lavfi", "-i", "color=c=red:s=64x64:r=2", "-t", "1.5",
+                            vid_path,
+                        ],
+                        check=True,
+                    )
+                    vid_id = db.add_video(vid_path)
+                    self.assertTrue(len(vid_id) == 64)
+                    # Idempotent re-ingest must preserve count
+                    self.assertEqual(db.add_video(vid_path), vid_id)
+                finally:
+                    if old_ffmpeg is None:
+                        os.environ.pop("PURPLEDB_FFMPEG_PATH", None)
+                    else:
+                        os.environ["PURPLEDB_FFMPEG_PATH"] = old_ffmpeg
+
+            for i in range(6):
+                db.add_synthetic_video(f"stress_v_{i}", count=4)
+
+            def reader_task(idx):
+                hits = db.search(f"red scene {idx}", top_k=3)
+                return len(hits)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                counts = list(pool.map(reader_task, range(40)))
+            self.assertTrue(all(c > 0 for c in counts))
+
 
 if __name__ == "__main__":
     unittest.main()

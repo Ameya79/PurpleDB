@@ -95,7 +95,7 @@ jobs:
 
 
   publish_pypi:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [publish_testpypi, check_version]
     environment: pypi
     permissions:
@@ -119,15 +119,20 @@ jobs:
       - name: Check package versions and release tag
         run: |
           python - <<'PY'
-          import json, os, tomllib
+          import json, os, re, tomllib
           from pathlib import Path
           version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
           assert json.loads(Path("bindings/node/package.json").read_text())["version"] == version
-          if os.environ["GITHUB_REF_TYPE"] == "tag":
+          init_match = re.search(r'^__version__\s*=\s*"([^"]+)"', Path("bindings/python/purpledb/__init__.py").read_text(), re.M)
+          assert init_match and init_match.group(1) == version
+          setup_match = re.search(r'^\s*version\s*=\s*"([^"]+)"', Path("setup.py").read_text(), re.M)
+          assert setup_match and setup_match.group(1) == version
+          if os.environ.get("GITHUB_REF_TYPE") == "tag":
               assert os.environ["GITHUB_REF_NAME"] == f"v{version}"
           PY
 
   publish_npm:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: publish_pypi
     environment: npm
     permissions:
@@ -139,7 +144,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: https://registry.npmjs.org
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -153,4 +157,5 @@ jobs:
           npm pack ./bindings/node
           npm install --no-save --ignore-scripts ./purpledb-*.tgz
           node --test tests/node/client.test.cjs
-          npm publish ./purpledb-*.tgz --access public
+          unset NODE_AUTH_TOKEN || true
+          npm publish ./purpledb-*.tgz --provenance --access public

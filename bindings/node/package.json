@@ -1,17 +1,44 @@
 {
   "name": "purpledb",
   "version": "1.0.0",
-  "description": "Node.js client for the PurpleDB Python engine",
+  "description": "Node.js client for PurpleDB, the embedded multimodal database for semantic video and image search",
   "main": "index.cjs",
+  "module": "index.mjs",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "index.cjs",
+    "index.mjs",
+    "index.d.ts",
     "worker.py",
-    "LICENSE"
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "vector-database",
+    "video-search",
+    "semantic-search",
+    "multimodal",
+    "clip",
+    "hnsw",
+    "embedded-database",
+    "embeddings"
   ],
   "engines": {
     "node": ">=18"
   },
   "license": "Apache-2.0",
+  "homepage": "https://github.com/Ameya79/PurpleDB#readme",
+  "bugs": {
+    "url": "https://github.com/Ameya79/PurpleDB/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Ameya79/PurpleDB.git",

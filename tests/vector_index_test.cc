@@ -160,5 +160,81 @@ TEST(VectorIndexTest, PersistenceAndModelLock) {
   }
 }
 
+TEST(VectorIndexTest, DeleteRebuildReopenAndTailReplayIntegrity) {
+  VectorIndexTest fixture;
+  VectorOptions options;
+  options.dim = 8;
+  options.enable_hnsw = true;
+
+  {
+    std::unique_ptr<VectorIndex> index;
+    ASSERT_STATUS_OK(VectorIndex::Open(options, fixture.test_dir_, &index));
+    for (int i = 0; i < 20; ++i) {
+      std::vector<float> v(8, 0.0f);
+      v[i % 8] = 1.0f;
+      v[(i + 1) % 8] = 0.1f * (i + 1);
+      NormalizeVector(v.data(), 8);
+      ASSERT_STATUS_OK(index->Put("k_" + std::to_string(i), v.data(), 8));
+    }
+    // Delete prefix and suffix nodes, rebuild index, then append tail vectors without saving snapshot yet
+    for (int i = 0; i < 5; ++i) ASSERT_STATUS_OK(index->Delete("k_" + std::to_string(i)));
+    for (int i = 15; i < 20; ++i) ASSERT_STATUS_OK(index->Delete("k_" + std::to_string(i)));
+    ASSERT_STATUS_OK(index->RebuildIndex());
+    ASSERT_STATUS_OK(index->Sync());
+  }
+
+  // Reopen after delete+rebuild: must NOT replay deleted tail vectors or crash
+  {
+    std::unique_ptr<VectorIndex> index;
+    ASSERT_STATUS_OK(VectorIndex::Open(options, fixture.test_dir_, &index));
+    ASSERT_EQ(index->Count(), 10u);
+    std::vector<float> v_new = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.98f};
+    NormalizeVector(v_new.data(), 8);
+    ASSERT_STATUS_OK(index->Put("k_tail", v_new.data(), 8));
+    std::vector<SearchResult> res;
+    ASSERT_STATUS_OK(index->Search(v_new.data(), 8, 5, &res));
+    ASSERT_EQ(res.size(), 5u);
+    ASSERT_EQ(res[0].key, "k_tail");
+    for (const auto& hit : res) {
+      ASSERT_TRUE(index->Contains(hit.key));
+    }
+  }
+
+  // Delete all remaining vectors and confirm stale snapshot does not resurrect them
+  {
+    std::unique_ptr<VectorIndex> index;
+    ASSERT_STATUS_OK(VectorIndex::Open(options, fixture.test_dir_, &index));
+    for (int i = 5; i < 15; ++i) ASSERT_STATUS_OK(index->Delete("k_" + std::to_string(i)));
+    ASSERT_STATUS_OK(index->Delete("k_tail"));
+    ASSERT_STATUS_OK(index->RebuildIndex());
+    ASSERT_STATUS_OK(index->Sync());
+    ASSERT_EQ(index->Count(), 0u);
+  }
+
+  {
+    std::unique_ptr<VectorIndex> index;
+    ASSERT_STATUS_OK(VectorIndex::Open(options, fixture.test_dir_, &index));
+    ASSERT_EQ(index->Count(), 0u);
+    std::vector<float> q(8, 0.0f);
+    q[0] = 1.0f;
+    std::vector<SearchResult> res;
+    ASSERT_STATUS_OK(index->Search(q.data(), 8, 5, &res));
+    ASSERT_TRUE(res.empty());
+  }
+}
+
+TEST(VectorIndexTest, RejectsNonFiniteVectors) {
+  VectorIndexTest fixture;
+  VectorOptions options;
+  options.dim = 4;
+
+  std::unique_ptr<VectorIndex> index;
+  ASSERT_STATUS_OK(VectorIndex::Open(options, fixture.test_dir_, &index));
+  std::vector<float> nan_vec = {1.0f, NAN, 0.0f, 0.0f};
+  ASSERT_TRUE(index->Put("bad", nan_vec.data(), 4).IsInvalidArgument());
+  std::vector<SearchResult> res;
+  ASSERT_TRUE(index->Search(nan_vec.data(), 4, 1, &res).IsInvalidArgument());
+}
+
 }  // namespace test
 }  // namespace purpledb

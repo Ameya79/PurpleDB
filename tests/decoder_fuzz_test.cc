@@ -1,8 +1,10 @@
 #include "core/storage/env.h"
+#include "core/storage/filter_block.h"
 #include "core/storage/format.h"
 #include "core/storage/table.h"
 #include "core/storage/wal_reader.h"
 #include "core/util/test_harness.h"
+#include "core/vector/hnsw.h"
 #include "core/vector/vector_segment.h"
 
 #include <random>
@@ -125,6 +127,36 @@ TEST(DecoderFuzzTest, VectorSegmentReaderFuzzMalformedFiles) {
       reader->ReadAllVectors(&all);
     }
     env->DeleteFile(fuzzed_file);
+  }
+}
+
+TEST(DecoderFuzzTest, HnswSnapshotAndFilterBlockMalformedInputs) {
+  Env* env = Env::Default();
+  std::string snap_file = "test_fuzz_snapshot.hnsw";
+  std::mt19937 rng(2026);
+  HNSWOptions opts;
+  opts.dim = 16;
+
+  for (int iter = 0; iter < 500; ++iter) {
+    size_t len = rng() % 512;
+    std::vector<char> fuzz_data(len);
+    for (size_t i = 0; i < len; ++i) {
+      fuzz_data[i] = static_cast<char>(rng() & 0xff);
+    }
+
+    {
+      std::unique_ptr<WritableFile> wf;
+      if (env->NewWritableFile(snap_file, &wf).ok()) {
+        wf->Append(Slice(fuzz_data.data(), fuzz_data.size()));
+        wf->Close();
+      }
+    }
+    HNSW hnsw(opts);
+    hnsw.LoadSnapshot(env, snap_file);
+    env->DeleteFile(snap_file);
+
+    FilterBlockReader fbr(nullptr, Slice(fuzz_data.data(), fuzz_data.size()));
+    fbr.KeyMayMatch(0, Slice("probe"));
   }
 }
 

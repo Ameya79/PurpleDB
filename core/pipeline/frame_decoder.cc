@@ -7,13 +7,16 @@
 #include <memory>
 #include <random>
 #ifdef _WIN32
+#include <process.h>
 #include <windows.h>
 #else
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char** environ;
 #endif
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -102,6 +105,9 @@ std::string FrameDecoder::ResolveFFmpegPath() const {
   std::istringstream paths(path ? path : "");
   std::string entry;
   while (std::getline(paths, entry, ';')) {
+    while (!entry.empty() && (entry.front() == '"' || entry.front() == ' ')) entry.erase(entry.begin());
+    while (!entry.empty() && (entry.back() == '"' || entry.back() == ' ')) entry.pop_back();
+    if (entry.empty()) continue;
     auto binary = std::filesystem::u8path(entry) / "ffmpeg.exe";
     if (binary.is_absolute() && env_->FileExists(binary.u8string())) return binary.u8string();
   }
@@ -135,12 +141,24 @@ Status FrameDecoder::ExtractFrames(const std::string& video_path,
   if (ec) return Status::IOError("Cannot locate temporary directory");
   std::filesystem::create_directories(parent, ec);
   if (ec) return Status::IOError("Cannot create temporary directory");
-  auto dir = parent / ("purpledb-frames-" + std::to_string(std::random_device{}()));
+  std::filesystem::path dir;
+  bool created = false;
+  static std::atomic<uint64_t> seq{0};
 #ifdef _WIN32
-  bool created = std::filesystem::create_directory(dir, ec);
+  const uint64_t pid = static_cast<uint64_t>(_getpid());
 #else
-  bool created = mkdir(dir.c_str(), 0700) == 0;
+  const uint64_t pid = static_cast<uint64_t>(::getpid());
 #endif
+  for (int attempt = 0; attempt < 16 && !created; ++attempt) {
+    const uint64_t token = seq.fetch_add(1, std::memory_order_relaxed);
+    dir = parent / ("purpledb-frames-" + std::to_string(pid) + "-" +
+                    std::to_string(std::random_device{}()) + "-" + std::to_string(token));
+#ifdef _WIN32
+    created = std::filesystem::create_directory(dir, ec);
+#else
+    created = mkdir(dir.c_str(), 0700) == 0;
+#endif
+  }
   if (!created) return Status::IOError("Cannot create private frame directory");
   auto owner = std::shared_ptr<std::filesystem::path>(new std::filesystem::path(dir),
       [](std::filesystem::path* path) {
@@ -164,7 +182,6 @@ Status FrameDecoder::ExtractFrames(const std::string& video_path,
   std::vector<std::string> children;
   Status s = env_->GetChildren(tmp_dir, &children);
   if (!s.ok()) {
-    env_->DeleteDir(tmp_dir);
     return s;
   }
 
@@ -178,7 +195,7 @@ Status FrameDecoder::ExtractFrames(const std::string& video_path,
 
   double interval = 1.0 / (options_.fps > 0 ? options_.fps : 1.0);
   for (size_t i = 0; i < frame_files.size(); ++i) {
-    std::string full_path = tmp_dir + "/" + frame_files[i];
+    std::string full_path = (dir / frame_files[i]).u8string();
     DecodedFrame df;
     df.timestamp_sec = static_cast<double>(i) * interval;
     df.image = ImageRef::FromFile(full_path, owner);

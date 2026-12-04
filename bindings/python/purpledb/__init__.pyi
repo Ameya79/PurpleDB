@@ -86,6 +86,8 @@ class PurpleDB:
         hnsw_m: int = ...,
         hnsw_ef_search: int = ...,
         fps: float = ...,
+        embedder: Optional[Union[str, Any]] = ...,
+        model_dir: Optional[Union[str, Path]] = ...,
     ) -> None: ...
     def add_video(self, video_path: Union[str, Path]) -> str: ...
     def add_synthetic_video(
@@ -96,6 +98,14 @@ class PurpleDB:
         width: int = ...,
         height: int = ...,
     ) -> int: ...
+    def add_decoded_frames(
+        self,
+        video_id: str,
+        frame_buffers: List[Any],
+        width: int,
+        height: int,
+        channels: int = ...,
+    ) -> int: ...
     def search(
         self,
         query: str,
@@ -103,17 +113,19 @@ class PurpleDB:
         video_id: Optional[str] = ...,
         start_sec: float = ...,
         end_sec: float = ...,
+        filter: Optional[Dict[str, Any]] = ...,
     ) -> List[MomentHit]: ...
     def search_by_image(
         self,
         rgb_data: Any,
-        width: int,
-        height: int,
+        width: Optional[int] = ...,
+        height: Optional[int] = ...,
         channels: int = ...,
         top_k: int = ...,
         video_id: Optional[str] = ...,
         start_sec: float = ...,
         end_sec: float = ...,
+        filter: Optional[Dict[str, Any]] = ...,
     ) -> List[MomentHit]: ...
     def delete_video(self, video_id: str) -> None: ...
     def stats(self) -> DatabaseStats: ...
@@ -134,5 +146,7 @@ def open(
     hnsw_m: int = ...,
     hnsw_ef_search: int = ...,
     fps: float = ...,
+    embedder: Optional[Union[str, Any]] = ...,
+    model_dir: Optional[Union[str, Path]] = ...,
 ) -> PurpleDB: ...
 

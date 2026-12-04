@@ -60,6 +60,13 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    supported_models = {"clip-vit-b-32", "qdrant/clip-vit-b-32"}
+    if args.model.lower().strip() not in supported_models:
+        parser.exit(
+            2,
+            f"Unsupported model '{args.model}'. Supported models: clip-vit-b-32.\n",
+        )
+
     if args.print_cache_dir:
         print(get_default_model_cache_dir())
         sys.exit(0)
@@ -128,7 +135,17 @@ def main() -> None:
         ImageEmbedding(model_name="Qdrant/clip-ViT-B-32-vision", cache_dir=str(cache_dir))
         TextEmbedding(model_name="Qdrant/clip-ViT-B-32-text", cache_dir=str(cache_dir))
         print(f"Successfully downloaded models to {cache_dir}.")
+    except ImportError as e:
+        sys.stderr.write(
+            f"Download failed: {e}. Install CLIP dependencies with: pip install \"purpledb[clip]\"\n"
+        )
+        sys.exit(1)
     except Exception as e:
+        for leftover in list(cache_dir.glob("*.tmp")) + list(cache_dir.glob("*.part")):
+            try:
+                leftover.unlink()
+            except Exception:
+                pass
         sys.stderr.write(f"Download failed: {e}\n")
         sys.exit(1)
 

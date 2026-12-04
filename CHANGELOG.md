@@ -33,7 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reconciled all README and documentation metrics directly with empirical result files committed under `bench/results/`.
 - Modernized minimum supported Python version to Python 3.9 (dropped end-of-life Python 3.8 across pyproject.toml, setup.py, and documentation).
 - Consolidated all public C ABI headers directly under canonical path `core/include/purpledb/`.
-- Pinned CI action dependencies (`setup-ninja@v1.1.3`) for reproducible and tamper-evident builds.
+- Standardized CI workflows with pre-installed Ninja and pinned GitHub Action versions (replacing `@master`).
+- Added production-hardened Node.js (`purpledb` npm) client with CommonJS/ESM/TypeScript support, stdin IPC, persistent session mode, filtering, and image search.
 
 ### Fixed
 - Eliminated all developer-specific local absolute file system paths from repository code, configuration, and documentation.

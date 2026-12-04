@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/Ameya79/PurpleDB/actions"><img src="https://img.shields.io/github/actions/workflow/status/Ameya79/PurpleDB/ci.yml?branch=main&label=CI&logo=github" alt="CI Status" /></a>
-  <a href="https://pypi.org/project/purpledb/"><img src="https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-blue.svg?logo=python" alt="Python Versions" /></a>
+  <a href="https://pypi.org/project/purpledb/"><img src="https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg?logo=python" alt="Python Versions" /></a>
   <a href="https://en.wikipedia.org/wiki/C%2B%2B17"><img src="https://img.shields.io/badge/standard-C%2B%2B17-blue.svg?logo=c%2B%2B" alt="C++17" /></a>
   <a href="#benchmarks"><img src="https://img.shields.io/badge/point%20get-336K%20ops%2Fsec-success.svg" alt="Throughput" /></a>
   <a href="#benchmarks"><img src="https://img.shields.io/badge/HNSW%20search-6.8%20ms-success.svg" alt="Latency" /></a>
@@ -81,15 +81,24 @@ All comparative claims and performance numbers below are verified against empiri
 
 ### Installation
 
-The Node.js package uses a local Python interpreter and the matching PurpleDB wheel. Its API and runtime requirements are in the [Node.js client guide](bindings/node/README.md).
-
-Install the Python engine from the repository. The CLIP example also needs the optional model dependencies and FFmpeg on PATH.
-
+**Python (PyPI or repository source)**:
 ```bash
+# Install from PyPI (once published) with ONNX CLIP support
+python -m pip install "purpledb[clip]"
+
+# Or install directly from source
 python -m pip install ".[clip]"
+
+# Download and verify CLIP ViT-B/32 ONNX weights
 python -m purpledb.download_models
 python -m purpledb.download_models --verify-checksums
 ```
+
+**Node.js (npm)**:
+```bash
+npm install purpledb
+```
+Requires Python >= 3.9 with `purpledb==1.0.0` installed (and FFmpeg on `PATH` for video ingestion). See the [Node.js client guide](bindings/node/README.md).
 
 ### Basic Usage
 
@@ -140,7 +149,7 @@ PurpleDB exports a stable pure C99 foreign function interface ([`core/include/pu
 int main(void) {
     pdb_t* db = NULL;
     if (pdb_open("./my_videos", "mock", &db) != PDB_OK) {
-        fprintf(stderr, "Failed to open database: %s\n", pdb_last_error(db));
+        fprintf(stderr, "Failed to open database: %s\n", pdb_last_error());
         return 1;
     }
 
@@ -208,7 +217,7 @@ The GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.ym
 PurpleDB is currently in **Beta (Active Development)**. The core C++ storage engine, WiscKey vector segments, HNSW index, C ABI, and Python bindings are fully functional and pass the complete test suite. APIs follow [Semantic Versioning](docs/VERSION_POLICY.md).
 
 ### Operational Constraints & Memory Scaling
-- **Single-Writer Directory Lock**: An exclusive OS-level file lock (`LOCK`) protects each database directory. If multiple processes attempt to open the same directory concurrently, secondary processes fail fast with an immediate `IOError` ("Database directory is locked by another process (LOCK)").
+- **Single-Writer Directory Lock**: An exclusive OS-level file lock (`LOCK`) protects each database directory. If multiple processes attempt to open the same directory concurrently, secondary processes fail fast with an immediate `RuntimeError` / `IOError` ("Database directory is locked by another process"), preventing catalog corruption.
 - **HNSW Memory Requirements**: The HNSW proximity graph resides in physical RAM and requires approximately **1.2 KB of RAM per indexed vector**. Real memory scaling:
   - **10,000 vectors (10k)**: $\approx 12\text{ MB}$ RAM
   - **100,000 vectors (100k)**: $\approx 120\text{ MB}$ RAM
@@ -240,11 +249,14 @@ cmake -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
 # Build database library, benchmark runners, and test suite
 cmake --build build --config Release
 
-# Run C++ unit and acceptance test suite (143 tests)
+# Run C++ unit and acceptance test suite
 ./build/purpledb_tests
 
-# Run Python integration test suite (18 tests)
+# Run Python integration test suite
 pytest tests/python -v
+
+# Run Node.js client tests
+node --test tests/node/client.test.cjs
 ```
 
 ---

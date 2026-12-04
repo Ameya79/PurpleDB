@@ -2,6 +2,7 @@
 #include <pybind11/stl.h>
 #include <pybind11/numpy.h>
 
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -92,6 +93,10 @@ class PyEmbedder : public Embedder {
       py::module_ np = py::module_::import("numpy");
       py::array arr = np.attr("ascontiguousarray")(result, np.attr("float32"));
       py::buffer_info info = arr.request();
+      const size_t expected = images.size() * static_cast<size_t>(std::max(0, py_dim));
+      if (py_dim <= 0 || static_cast<size_t>(info.size) != expected) {
+        return Status::InvalidArgument("Python embed_images returned unexpected array size");
+      }
       const float* ptr = static_cast<const float*>(info.ptr);
       out_matrix->assign(ptr, ptr + info.size);
       return Status::OK();
@@ -118,6 +123,9 @@ class PyEmbedder : public Embedder {
       py::module_ np = py::module_::import("numpy");
       py::array arr = np.attr("ascontiguousarray")(result, np.attr("float32"));
       py::buffer_info info = arr.request();
+      if (py_dim <= 0 || static_cast<size_t>(info.size) != static_cast<size_t>(py_dim)) {
+        return Status::InvalidArgument("Python embed_text returned unexpected vector size");
+      }
       const float* ptr = static_cast<const float*>(info.ptr);
       out_vector->assign(ptr, ptr + info.size);
       return Status::OK();
@@ -143,7 +151,13 @@ class PyPurpleDB {
     q_opts.vector_options.kv_options.create_if_missing = create_if_missing;
     q_opts.vector_options.kv_options.error_if_exists = error_if_exists;
     q_opts.vector_options.enable_hnsw = enable_hnsw;
+    if (dim <= 0 && custom_embedder_obj.is_none()) {
+      throw py::value_error("dim must be positive");
+    }
     if (hnsw_m > 0) {
+      if (hnsw_m > std::numeric_limits<uint16_t>::max()) {
+        throw py::value_error("hnsw_m exceeds maximum supported degree");
+      }
       q_opts.vector_options.hnsw_M = static_cast<uint16_t>(hnsw_m);
     }
     if (hnsw_ef_search > 0) {
@@ -173,7 +187,11 @@ class PyPurpleDB {
   }
 
   ~PyPurpleDB() {
-    CloseInternal();
+    try {
+      CloseInternal();
+    } catch (...) {
+      // Never throw out of C++ destructor.
+    }
   }
 
   std::string AddVideo(const std::string& video_path) {
@@ -226,6 +244,9 @@ class PyPurpleDB {
         }
       } else {
         buf = item.cast<py::buffer>();
+      }
+      if (!std::isfinite(ts) || ts < 0.0) {
+        throw py::value_error("Frame timestamp must be finite and non-negative");
       }
       py::bytes pixels = ReadPixels(buf, width, height, channels);
       DecodedFrame df;
@@ -364,8 +385,19 @@ class PyPurpleDB {
     if (!closed_ && engine_) {
       if (active_calls_) throw std::runtime_error("Database has active operations");
       closed_ = true;
-      Status s = engine_->Sync();
-      engine_.reset();
+      std::unique_ptr<QueryEngine> doomed = std::move(engine_);
+      Status s;
+      if (Py_IsInitialized() && PyGILState_Check()) {
+        py::gil_scoped_release release;
+        s = doomed->Sync();
+        doomed.reset();
+      } else {
+        s = doomed->Sync();
+        doomed.reset();
+      }
+      if (Py_IsInitialized()) {
+        custom_embedder_py_ = py::none();
+      }
       return s;
     }
     return Status::OK();

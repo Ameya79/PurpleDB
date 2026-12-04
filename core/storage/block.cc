@@ -72,8 +72,10 @@ class Block::Iter : public Iterator {
     }
 
     SeekToRestartPoint(restart_index_);
-    while (NextEntryOffset() < original) {
-      current_ = NextEntryOffset();
+    while (status_.ok() && Valid()) {
+      uint32_t next = NextEntryOffset();
+      if (next >= original) break;
+      current_ = next;
       if (!ParseNextKey()) break;
     }
   }
@@ -91,6 +93,10 @@ class Block::Iter : public Iterator {
     while (left < right) {
       uint32_t mid = left + (right - left + 1) / 2;
       uint32_t region_offset = GetRestartPoint(mid);
+      if (region_offset >= restarts_) {
+        CorruptionError();
+        return;
+      }
       uint32_t shared, non_shared, value_length;
       const char* key_ptr;
       if (!DecodeEntry(data_ + region_offset, data_ + restarts_, &shared,
@@ -108,7 +114,7 @@ class Block::Iter : public Iterator {
     }
 
     SeekToRestartPoint(left);
-    while (Valid()) {
+    while (status_.ok() && Valid()) {
       if (cmp_->Compare(key(), target) >= 0) {
         return;
       }
@@ -141,9 +147,10 @@ class Block::Iter : public Iterator {
       return;
     }
     SeekToRestartPoint(num_restarts_ - 1);
-    if (!Valid()) return;
-    while (NextEntryOffset() < restarts_) {
-      current_ = NextEntryOffset();
+    while (status_.ok() && Valid()) {
+      uint32_t next = NextEntryOffset();
+      if (next >= restarts_) break;
+      current_ = next;
       if (!ParseNextKey()) break;
     }
   }
@@ -156,6 +163,10 @@ class Block::Iter : public Iterator {
 
   void SeekToRestartPoint(uint32_t index) {
     key_.clear();
+    if (index >= num_restarts_ || GetRestartPoint(index) >= restarts_) {
+      CorruptionError();
+      return;
+    }
     restart_index_ = index;
     current_ = GetRestartPoint(index);
     value_ = Slice();
@@ -163,6 +174,10 @@ class Block::Iter : public Iterator {
   }
 
   uint32_t NextEntryOffset() const {
+    if (!Valid() || value_.data() < data_ || value_.data() > data_ + restarts_ ||
+        value_.size() > static_cast<size_t>((data_ + restarts_) - value_.data())) {
+      return restarts_;
+    }
     return static_cast<uint32_t>((value_.data() + value_.size()) - data_);
   }
 
@@ -186,7 +201,8 @@ class Block::Iter : public Iterator {
     p = GetVarint32Ptr(p, limit, value_length);
     if (!p) return false;
 
-    if (static_cast<size_t>(limit - p) < (*non_shared + *value_length)) {
+    const size_t avail = static_cast<size_t>(limit - p);
+    if (avail < *non_shared || (avail - *non_shared) < *value_length) {
       return false;
     }
     *key_ptr = p;

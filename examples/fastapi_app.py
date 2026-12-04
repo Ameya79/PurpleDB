@@ -96,21 +96,14 @@ async def search_moments(
 @app.post("/search/image", response_model=List[SearchHitResponse])
 async def search_by_image(
     file: UploadFile = File(...),
-    width: int = Query(224),
-    height: int = Query(224),
     top_k: int = Query(5, ge=1, le=100),
 ) -> List[Dict[str, Any]]:
-    """Searches video moments matching an uploaded visual query frame."""
+    """Searches video moments matching an uploaded visual query image."""
     if not db:
         raise HTTPException(status_code=503, detail="Database not initialized")
 
     image_bytes = await file.read()
-    hits = db.search_by_image(
-        rgb_data=image_bytes,
-        width=width,
-        height=height,
-        top_k=top_k,
-    )
+    hits = db.search_by_image(image_bytes, top_k=top_k)
     return [h.to_dict() for h in hits]
 
 

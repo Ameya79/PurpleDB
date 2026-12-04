@@ -95,11 +95,15 @@ jobs:
       - name: Test packed npm client
         run: |
           npm pack ./bindings/node
-          npm install --no-save --ignore-scripts ./purpledb-1.0.0.tgz
+          npm install --no-save --ignore-scripts ./purpledb-*.tgz
           node --test tests/node/client.test.cjs
+          rm -f ./purpledb-*.tgz
 
       - name: Run Python Unit Tests
         run: pytest -v tests/python
+
+      - name: Run Hygiene & Packaging Contract Tests
+        run: pytest -v tests/e2e/tier1_hygiene
 
   benchmark-smoke:
     name: Benchmark CI Verification

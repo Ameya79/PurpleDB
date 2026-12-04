@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 from pathlib import Path
-from typing import Any, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 # On Windows Python 3.8+, register the package directory for dependent DLLs
 _pkg_dir = Path(__file__).resolve().parent
@@ -196,6 +197,7 @@ class PurpleDB:
         video_id: Optional[str] = None,
         start_sec: float = -1.0,
         end_sec: float = -1.0,
+        filter: Optional[Dict[str, Any]] = None,
     ) -> List[MomentHit]:
         """Searches video moments using natural language query with optional temporal/video filtering.
 
@@ -205,50 +207,122 @@ class PurpleDB:
             video_id: Optional video ID filter to restrict search to a specific video.
             start_sec: Optional start timestamp bound in seconds (-1 for unbounded).
             end_sec: Optional end timestamp bound in seconds (-1 for unbounded).
+            filter: Optional dictionary filter {"video_id", "start_sec", "end_sec"}.
 
         Returns:
             List of scored MomentHit instances ranked by cosine similarity.
         """
+        eff_video_id, eff_start, eff_end = self._resolve_filters(video_id, start_sec, end_sec, filter)
         return self._engine.search(
             query=query,
             top_k=top_k,
-            video_id=video_id or "",
-            start_sec=start_sec,
-            end_sec=end_sec,
+            video_id=eff_video_id,
+            start_sec=eff_start,
+            end_sec=eff_end,
         )
+
+    @staticmethod
+    def _resolve_filters(
+        video_id: Optional[str],
+        start_sec: float,
+        end_sec: float,
+        filter_dict: Optional[Dict[str, Any]],
+    ) -> tuple[str, float, float]:
+        eff_video_id = video_id or ""
+        eff_start = float(start_sec)
+        eff_end = float(end_sec)
+        if filter_dict is not None:
+            if not isinstance(filter_dict, dict):
+                raise TypeError("filter must be a dict with optional keys: video_id, start_sec, end_sec")
+            unknown = set(filter_dict.keys()) - {"video_id", "start_sec", "end_sec"}
+            if unknown:
+                raise ValueError(f"Unsupported filter keys: {sorted(unknown)}")
+            if not eff_video_id and filter_dict.get("video_id"):
+                eff_video_id = str(filter_dict["video_id"])
+            if eff_start < 0.0 and filter_dict.get("start_sec") is not None:
+                eff_start = float(filter_dict["start_sec"])
+            if eff_end < 0.0 and filter_dict.get("end_sec") is not None:
+                eff_end = float(filter_dict["end_sec"])
+        return eff_video_id, eff_start, eff_end
 
     def search_by_image(
         self,
         rgb_data: Any,
-        width: int,
-        height: int,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
         channels: int = 3,
         top_k: int = 5,
         video_id: Optional[str] = None,
         start_sec: float = -1.0,
         end_sec: float = -1.0,
+        filter: Optional[Dict[str, Any]] = None,
     ) -> List[MomentHit]:
-        """Searches video moments matching visual example image buffer.
+        """Searches video moments matching a visual query image.
 
-        Args:
-            rgb_data: Contiguous byte buffer (bytes, bytearray, or numpy ndarray).
-            width: Image width in pixels.
-            height: Image height in pixels.
-            channels: Number of color channels (default 3 for RGB).
-            top_k: Maximum number of ranked results.
-            video_id: Optional video ID filter.
-            start_sec: Optional start timestamp bound in seconds.
-            end_sec: Optional end timestamp bound in seconds.
+        Accepts either raw RGB buffers `(rgb_data, width, height, channels=3)` or a
+        high-level image input (file path, `PIL.Image.Image`, `(H, W, 3)` numpy array,
+        or encoded JPEG/PNG bytes) without specifying dimensions explicitly.
         """
+        eff_video_id, eff_start, eff_end = self._resolve_filters(video_id, start_sec, end_sec, filter)
+
+        if width is not None or height is not None:
+            if width is None or height is None:
+                raise ValueError("Both width and height must be specified for raw RGB buffers")
+            return self._engine.search_by_image(
+                rgb_buffer=rgb_data,
+                width=width,
+                height=height,
+                channels=channels,
+                top_k=top_k,
+                video_id=eff_video_id,
+                start_sec=eff_start,
+                end_sec=eff_end,
+            )
+
+        from PIL import Image
+
+        if isinstance(rgb_data, (str, Path)):
+            with Image.open(rgb_data) as img:
+                rgb_img = img.convert("RGB")
+                img_w, img_h = rgb_img.size
+                raw_bytes = rgb_img.tobytes()
+        elif isinstance(rgb_data, Image.Image):
+            rgb_img = rgb_data.convert("RGB") if rgb_data.mode != "RGB" else rgb_data
+            img_w, img_h = rgb_img.size
+            raw_bytes = rgb_img.tobytes()
+        elif hasattr(rgb_data, "shape") and hasattr(rgb_data, "dtype"):
+            import numpy as np
+
+            arr = np.asarray(rgb_data)
+            if arr.ndim == 2:
+                pil_img = Image.fromarray(arr).convert("RGB")
+                img_w, img_h = pil_img.size
+                raw_bytes = pil_img.tobytes()
+            elif arr.ndim == 3 and arr.shape[2] >= 3:
+                arr = np.ascontiguousarray(arr[:, :, :3], dtype=np.uint8)
+                img_h, img_w, _ = arr.shape
+                raw_bytes = arr.tobytes()
+            else:
+                raise ValueError(f"Expected 2D or 3D RGB numpy array, got shape {arr.shape}")
+        elif isinstance(rgb_data, (bytes, bytearray)):
+            with Image.open(io.BytesIO(rgb_data)) as img:
+                rgb_img = img.convert("RGB")
+                img_w, img_h = rgb_img.size
+                raw_bytes = rgb_img.tobytes()
+        else:
+            raise ValueError(
+                "Provide either (rgb_data, width, height) or an image path, PIL.Image, ndarray, or encoded image bytes"
+            )
+
         return self._engine.search_by_image(
-            rgb_buffer=rgb_data,
-            width=width,
-            height=height,
-            channels=channels,
+            rgb_buffer=raw_bytes,
+            width=img_w,
+            height=img_h,
+            channels=3,
             top_k=top_k,
-            video_id=video_id or "",
-            start_sec=start_sec,
-            end_sec=end_sec,
+            video_id=eff_video_id,
+            start_sec=eff_start,
+            end_sec=eff_end,
         )
 
     def delete_video(self, video_id: str) -> None:

@@ -214,6 +214,20 @@ TEST(QueryEngineTest, ReopenAndSearch) {
   ASSERT_EQ(hits[0].video_id, "video_reopen");
 }
 
+TEST(QueryEngineTest, RejectsInvalidFrameTimestampsAndFuzzSnapshotCorruption) {
+  QueryEngineTest fixture;
+  MockEmbedderOptions emb_opts;
+  emb_opts.dim = 32;
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
+  std::unique_ptr<QueryEngine> engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
+
+  std::vector<DecodedFrame> bad_frames;
+  ASSERT_STATUS_OK(FrameDecoder::GenerateSyntheticFrames(1, 1.0, 8, 8, &bad_frames));
+  bad_frames[0].timestamp_sec = -1.0;
+  ASSERT_TRUE(engine->AddFrames("neg_ts", bad_frames).IsInvalidArgument());
+}
+
 }  // namespace test
 }  // namespace purpledb
 

@@ -1,6 +1,7 @@
 #include "core/vector/vector_index.h"
 
 #include <algorithm>
+#include <cmath>
 #include <queue>
 #include "core/util/coding.h"
 #include "purpledb/write_batch.h"
@@ -225,17 +226,31 @@ Status VectorIndex::Recover() {
     std::string snapshot_path = db_path_ + "/index.hnsw";
     if (env->FileExists(snapshot_path)) {
       Status snap_s = hnsw_->LoadSnapshot(env, snapshot_path);
-      if (snap_s.ok() && hnsw_->NodeCount() <= recovered_vec_count) {
+      uint64_t snap_vecs = snap_s.ok() ? hnsw_->SnapshotVectorCount() : 0;
+      const bool legacy_clean =
+          snap_s.ok() && snap_vecs == 0 && delete_bitmap_.DeletedCount() == 0 &&
+          hnsw_->NodeCount() <= recovered_vec_count &&
+          hnsw_->UpperNodeBound() <= recovered_vec_count;
+      if (legacy_clean) {
+        snap_vecs = hnsw_->NodeCount();
+      }
+      const bool snapshot_valid =
+          snap_s.ok() && (snap_vecs > 0 || legacy_clean) &&
+          snap_vecs <= recovered_vec_count &&
+          hnsw_->UpperNodeBound() <= recovered_vec_count;
+      if (snapshot_valid) {
         hnsw_->SetVectors(flat_vectors_);
-        uint64_t snap_nodes = hnsw_->NodeCount();
-        if (snap_nodes < recovered_vec_count) {
-          // Replay tail inserts from recovered_vec_count
-          std::vector<float> tail(flat_vectors_.begin() + snap_nodes * options_.dim,
+        if (snap_vecs < recovered_vec_count) {
+          // Replay only tail vectors added after the snapshot high-water mark
+          std::vector<float> tail(flat_vectors_.begin() + snap_vecs * options_.dim,
                                   flat_vectors_.end());
-          hnsw_->ReplayTail(snap_nodes, tail, options_.dim);
+          s = hnsw_->ReplayTail(snap_vecs, tail, options_.dim);
+          if (!s.ok()) {
+            hnsw_->Rebuild(delete_bitmap_, flat_vectors_, options_.dim);
+          }
         }
       } else {
-        // Corrupt snapshot or snapshot ahead of durable vector segments: rebuild cleanly from flat vectors
+        // Corrupt snapshot, post-delete mismatch, or snapshot ahead of durable segments: rebuild cleanly
         hnsw_->Rebuild(delete_bitmap_, flat_vectors_, options_.dim);
       }
     } else {
@@ -250,6 +265,14 @@ Status VectorIndex::Recover() {
 Status VectorIndex::Put(const std::string& key, const float* vector, size_t dim) {
   if (dim != options_.dim) {
     return Status::InvalidArgument("Vector dimension mismatch");
+  }
+  if (!vector) {
+    return Status::InvalidArgument("Vector pointer cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(vector[i])) {
+      return Status::InvalidArgument("Vector contains non-finite values");
+    }
   }
 
   // Check if overwriting an existing key
@@ -382,13 +405,23 @@ Status VectorIndex::Search(const float* query_vector, size_t dim, size_t k,
     results->clear();
     return Status::OK();
   }
+  if (!query_vector) {
+    return Status::InvalidArgument("Query vector cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(query_vector[i])) {
+      return Status::InvalidArgument("Query vector contains non-finite values");
+    }
+  }
 
   // Fast path: use HNSW approximate search if available
+  const size_t active_count = static_cast<size_t>(Count());
+  const size_t expected_hits = std::min(k, active_count);
   if (hnsw_ && hnsw_->NodeCount() >= k) {
     std::vector<HNSWSearchResult> hnsw_res;
     Status hs = hnsw_->Search(query_vector, dim, k, options_.hnsw_efSearch,
                               &delete_bitmap_, &hnsw_res);
-    if (hs.ok() && !hnsw_res.empty()) {
+    if (hs.ok() && hnsw_res.size() >= expected_hits && !hnsw_res.empty()) {
       results->clear();
       results->reserve(hnsw_res.size());
       for (const auto& r : hnsw_res) {
@@ -397,7 +430,9 @@ Status VectorIndex::Search(const float* query_vector, size_t dim, size_t k,
           results->push_back({kit->second, r.node_id, r.score});
         }
       }
-      return Status::OK();
+      if (results->size() >= expected_hits) {
+        return Status::OK();
+      }
     }
   }
 
@@ -413,6 +448,14 @@ Status VectorIndex::SearchExact(const float* query_vector, size_t dim, size_t k,
   if (k == 0) {
     results->clear();
     return Status::OK();
+  }
+  if (!query_vector) {
+    return Status::InvalidArgument("Query vector cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(query_vector[i])) {
+      return Status::InvalidArgument("Query vector contains non-finite values");
+    }
   }
 
   // Min-heap to maintain Top-K results
@@ -503,10 +546,14 @@ Status VectorIndex::RebuildIndex() {
 }
 
 Status VectorIndex::SaveHNSWSnapshot() {
-  if (hnsw_ && hnsw_->NodeCount() > 0) {
-    std::string snapshot_path = db_path_ + "/index.hnsw";
-    Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
+  if (!hnsw_) return Status::OK();
+  std::string snapshot_path = db_path_ + "/index.hnsw";
+  Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
+  if (hnsw_->NodeCount() > 0) {
     return hnsw_->SaveSnapshot(env, snapshot_path);
+  }
+  if (env->FileExists(snapshot_path)) {
+    return env->DeleteFile(snapshot_path);
   }
   return Status::OK();
 }

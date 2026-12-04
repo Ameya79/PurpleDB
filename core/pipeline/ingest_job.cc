@@ -1,5 +1,6 @@
 #include "core/pipeline/ingest_job.h"
 
+#include <cmath>
 #include <cstring>
 #include "core/query/moment_metadata.h"
 #include "core/storage/crc32c.h"
@@ -114,6 +115,14 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
     if (out_moments_count) *out_moments_count = 0;
     return Status::OK();
   }
+  for (const auto& frame : frames) {
+    if (!std::isfinite(frame.timestamp_sec) || frame.timestamp_sec < 0.0) {
+      return Status::InvalidArgument("Frame timestamp must be finite and non-negative");
+    }
+  }
+  if (!embedder_ || embedder_->dim() <= 0) {
+    return Status::InvalidArgument("Embedder dimension must be positive");
+  }
 
   // Check existing job state
   JobState job;
@@ -166,6 +175,12 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
       job.status = JobStatus::kFailed;
       index_->db()->Put(Slice("j" + video_id), Slice(job.Serialize()));
       return s;
+    }
+    const size_t dim = static_cast<size_t>(embedder_->dim());
+    if (matrix.size() != batch_images.size() * dim) {
+      job.status = JobStatus::kFailed;
+      index_->db()->Put(Slice("j" + video_id), Slice(job.Serialize()));
+      return Status::InvalidArgument("Embedder returned embedding matrix of unexpected size");
     }
 
     // Detect moments in batch

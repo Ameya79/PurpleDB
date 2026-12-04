@@ -1,11 +1,26 @@
 #include "core/query/query_engine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include "core/pipeline/ingest_job.h"
 #include "core/storage/db_impl.h"
 
 namespace purpledb {
+
+namespace {
+
+struct SnapshotGuard {
+  DB* db;
+  const Snapshot* snap;
+  ~SnapshotGuard() {
+    if (db && snap) {
+      db->ReleaseSnapshot(snap);
+    }
+  }
+};
+
+}  // namespace
 
 QueryEngine::QueryEngine(const std::string& db_path,
                          std::shared_ptr<Embedder> embedder,
@@ -150,6 +165,7 @@ Status QueryEngine::FilterAndHydrate(const std::vector<SearchResult>& raw_candid
                                      std::vector<MomentHit>* out_hits) {
   // Snapshot isolation: query metadata under a frozen snapshot (ADR-032)
   const Snapshot* snap = index_->db()->GetSnapshot();
+  SnapshotGuard snap_guard{index_->db(), snap};
   ReadOptions ro;
   ro.snapshot = snap;
 
@@ -192,7 +208,11 @@ Status QueryEngine::FilterAndHydrate(const std::vector<SearchResult>& raw_candid
       hit.video_id = (colon != std::string::npos) ? cand.key.substr(0, colon) : cand.key;
       if (!filter.video_id.empty() && hit.video_id != filter.video_id) continue;
       if (colon != std::string::npos && cand.key.size() > colon + 3 && cand.key.substr(colon + 1, 2) == "m_") {
-        hit.moment_id = static_cast<uint32_t>(std::stoul(cand.key.substr(colon + 3)));
+        try {
+          hit.moment_id = static_cast<uint32_t>(std::stoul(cand.key.substr(colon + 3)));
+        } catch (...) {
+          hit.moment_id = 0;
+        }
       }
     }
 
@@ -202,7 +222,6 @@ Status QueryEngine::FilterAndHydrate(const std::vector<SearchResult>& raw_candid
     }
   }
 
-  index_->db()->ReleaseSnapshot(snap);
   *out_hits = std::move(hits);
   return Status::OK();
 }

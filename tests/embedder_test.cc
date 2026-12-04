@@ -154,5 +154,45 @@ TEST(EmbedderTest, ApiAdapterBatchChunking) {
   ASSERT_EQ(embedder.GetStats().total_images_embedded, 25u);
 }
 
+TEST(EmbedderTest, MockEmbedderSmallDimensionAndUtf8Safety) {
+  MockEmbedderOptions opts;
+  opts.dim = 4;
+  MockEmbedder embedder(opts);
+
+  std::vector<uint8_t> pixels(4 * 4 * 3, 200);
+  ImageRef img = ImageRef::FromRgb(pixels.data(), 4, 4, 3);
+  std::vector<float> mat;
+  ASSERT_STATUS_OK(embedder.EmbedImages({img}, &mat));
+  ASSERT_EQ(mat.size(), 4u);
+
+  std::vector<float> tvec;
+  ASSERT_STATUS_OK(embedder.EmbedText("caf\xc3\xa9 sunset \xff", &tvec));
+  ASSERT_EQ(tvec.size(), 4u);
+}
+
+TEST(EmbedderTest, ApiAdapterEscapesJsonStrings) {
+  class CaptureTransport : public HttpTransport {
+   public:
+    std::string last_payload;
+    Response Post(const std::string&, const std::string&, const std::string& payload, int) override {
+      last_payload = payload;
+      Response r;
+      r.status_code = 200;
+      r.body = "{\"embeddings\":[[1.0, 0.0]]}";
+      return r;
+    }
+  };
+  auto transport = std::make_shared<CaptureTransport>();
+  ApiAdapterOptions opts;
+  opts.dim = 2;
+  opts.transport = transport;
+  ApiEmbedder embedder(opts);
+  std::vector<float> vec;
+  ASSERT_STATUS_OK(embedder.EmbedText("red \"quoted\" \\ line\nbreak", &vec));
+  ASSERT_TRUE(transport->last_payload.find("\\\"quoted\\\"") != std::string::npos);
+  ASSERT_TRUE(transport->last_payload.find("\\\\") != std::string::npos);
+  ASSERT_TRUE(transport->last_payload.find("\\n") != std::string::npos);
+}
+
 }  // namespace test
 }  // namespace purpledb
