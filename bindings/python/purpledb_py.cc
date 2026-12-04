@@ -2,6 +2,7 @@
 #include <pybind11/stl.h>
 #include <pybind11/numpy.h>
 
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -26,6 +27,20 @@ static void ThrowIfError(const Status& s) {
   } else {
     throw std::runtime_error(s.ToString());
   }
+}
+
+static py::bytes ReadPixels(py::buffer buffer, int width, int height, int channels) {
+  if (width <= 0 || height <= 0 || channels != 3 ||
+      width > std::numeric_limits<int>::max() / channels / height) {
+    throw py::value_error("Expected positive RGB frame dimensions");
+  }
+  const auto size = width * height * channels;
+  auto view = py::memoryview(buffer);
+  if (view.attr("itemsize").cast<int>() != 1 ||
+      view.attr("nbytes").cast<py::ssize_t>() < size) {
+    throw py::value_error("Expected a byte buffer large enough for the frame");
+  }
+  return view.attr("tobytes")();
 }
 
 // Trampoline class for purpledb::Embedder to allow Python implementations
@@ -76,7 +91,7 @@ class PyEmbedder : public Embedder {
 
       py::object result = fn(py_img_list);
       py::module_ np = py::module_::import("numpy");
-      py::array arr = np.attr("asarray")(result, np.attr("float32"));
+      py::array arr = np.attr("ascontiguousarray")(result, np.attr("float32"));
       py::buffer_info info = arr.request();
       const float* ptr = static_cast<const float*>(info.ptr);
       out_matrix->assign(ptr, ptr + info.size);
@@ -102,7 +117,7 @@ class PyEmbedder : public Embedder {
 
       py::object result = fn(text);
       py::module_ np = py::module_::import("numpy");
-      py::array arr = np.attr("asarray")(result, np.attr("float32"));
+      py::array arr = np.attr("ascontiguousarray")(result, np.attr("float32"));
       py::buffer_info info = arr.request();
       const float* ptr = static_cast<const float*>(info.ptr);
       out_vector->assign(ptr, ptr + info.size);
@@ -168,6 +183,7 @@ class PyPurpleDB {
 
   std::string AddVideo(const std::string& video_path) {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     std::string video_id;
     Status s;
     {
@@ -180,6 +196,7 @@ class PyPurpleDB {
 
   size_t AddSyntheticVideo(const std::string& video_id, int count, double fps, int width, int height) {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     std::vector<DecodedFrame> frames;
     Status s = FrameDecoder::GenerateSyntheticFrames(count, fps, width, height, &frames);
     ThrowIfError(s);
@@ -198,15 +215,16 @@ class PyPurpleDB {
                           int height,
                           int channels = 3) {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     std::vector<DecodedFrame> frames;
     frames.reserve(frame_buffers.size());
-    size_t expected_size = static_cast<size_t>(width * height * channels);
     for (size_t i = 0; i < frame_buffers.size(); ++i) {
       py::object item = frame_buffers[i];
       py::buffer buf;
       double ts = static_cast<double>(i);
       if (py::isinstance<py::tuple>(item)) {
         py::tuple t = item.cast<py::tuple>();
+        if (t.empty()) throw py::value_error("Empty frame tuple");
         buf = t[0].cast<py::buffer>();
         if (t.size() > 1) {
           ts = t[1].cast<double>();
@@ -214,13 +232,10 @@ class PyPurpleDB {
       } else {
         buf = item.cast<py::buffer>();
       }
-      py::buffer_info info = buf.request();
-      if (static_cast<size_t>(info.size) < expected_size) {
-        throw py::value_error("Frame buffer smaller than width * height * channels");
-      }
+      py::bytes pixels = ReadPixels(buf, width, height, channels);
       DecodedFrame df;
       df.timestamp_sec = ts;
-      df.image = ImageRef::FromRgb(static_cast<const uint8_t*>(info.ptr), width, height, channels);
+      df.image = ImageRef::FromRgb(reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(pixels.ptr())), width, height, channels);
       frames.push_back(std::move(df));
     }
     size_t moments_count = 0;
@@ -239,6 +254,7 @@ class PyPurpleDB {
                                 double start_sec,
                                 double end_sec) {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     QueryFilter filter;
     filter.video_id = video_id;
     filter.start_sec = start_sec;
@@ -262,12 +278,9 @@ class PyPurpleDB {
                                        double start_sec,
                                        double end_sec) {
     CheckNotClosed();
-    py::buffer_info info = rgb_buffer.request();
-    size_t expected_size = static_cast<size_t>(width * height * channels);
-    if (static_cast<size_t>(info.size) < expected_size) {
-      throw py::value_error("Buffer size is smaller than width * height * channels");
-    }
-    const uint8_t* ptr = static_cast<const uint8_t*>(info.ptr);
+    ActiveCall call(active_calls_);
+    py::bytes pixels = ReadPixels(rgb_buffer, width, height, channels);
+    auto ptr = reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(pixels.ptr()));
     ImageRef img = ImageRef::FromRgb(ptr, width, height, channels);
 
     QueryFilter filter;
@@ -286,6 +299,7 @@ class PyPurpleDB {
 
   void DeleteVideo(const std::string& video_id) {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     Status s;
     {
       py::gil_scoped_release release;
@@ -296,6 +310,7 @@ class PyPurpleDB {
 
   DatabaseStats Stats() {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     DatabaseStats st;
     Status s;
     {
@@ -308,6 +323,7 @@ class PyPurpleDB {
 
   void Sync() {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     Status s;
     {
       py::gil_scoped_release release;
@@ -318,6 +334,7 @@ class PyPurpleDB {
 
   void Vacuum() {
     CheckNotClosed();
+    ActiveCall call(active_calls_);
     Status s;
     {
       py::gil_scoped_release release;
@@ -335,6 +352,13 @@ class PyPurpleDB {
   }
 
  private:
+  struct ActiveCall {
+    explicit ActiveCall(int& count) : count(count) { ++count; }
+    ~ActiveCall() { --count; }
+    int& count;
+  };
+  int active_calls_ = 0;  // Accessed while holding the Python GIL.
+
   void CheckNotClosed() const {
     if (closed_ || !engine_) {
       throw std::runtime_error("Database is closed");
@@ -343,10 +367,10 @@ class PyPurpleDB {
 
   void CloseInternal() {
     if (!closed_ && engine_) {
-      py::gil_scoped_release release;
+      if (active_calls_) throw std::runtime_error("Database has active operations");
+      closed_ = true;
       engine_->Sync();
       engine_.reset();
-      closed_ = true;
     }
   }
 

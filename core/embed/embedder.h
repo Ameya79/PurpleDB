@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,9 +25,10 @@ class ImageRef {
  public:
   ImageRef() : width_(0), height_(0), channels_(0), is_file_(false) {}
 
-  static ImageRef FromFile(const std::string& file_path) {
+  static ImageRef FromFile(const std::string& file_path, std::shared_ptr<void> owner = {}) {
     ImageRef ref;
     ref.file_path_ = file_path;
+    ref.file_owner_ = std::move(owner);
     ref.is_file_ = true;
     return ref;
   }
@@ -63,6 +65,7 @@ class ImageRef {
   int channels() const { return channels_; }
 
  private:
+  std::shared_ptr<void> file_owner_;
   std::string file_path_;
   std::vector<uint8_t> data_;
   int width_{0};

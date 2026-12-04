@@ -26,7 +26,6 @@ import numpy as np
 import psutil
 
 # Ensure local purpledb bindings are importable
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bindings" / "python"))
 import purpledb
 
 

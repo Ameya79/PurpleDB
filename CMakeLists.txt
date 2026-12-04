@@ -153,6 +153,8 @@ target_include_directories(purpledb_core PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
+option(PURPLEDB_BUILD_TOOLS "Build tests and benchmarks" ON)
+if(PURPLEDB_BUILD_TOOLS)
 # Tests
 enable_testing()
 
@@ -225,6 +227,8 @@ target_include_directories(vec_bench PRIVATE
   core
 )
 
+endif()
+
 # Python Bindings (Milestone M9)
 option(BUILD_PYTHON "Build Python bindings via pybind11" OFF)
 if(BUILD_PYTHON)
@@ -243,16 +247,8 @@ if(BUILD_PYTHON)
   pybind11_add_module(_purpledb bindings/python/purpledb_py.cc)
   target_link_libraries(_purpledb PRIVATE purpledb_core Threads::Threads)
   target_include_directories(_purpledb PRIVATE core/include core .)
-  add_custom_command(TARGET _purpledb POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_FILE:_purpledb>
-      ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/purpledb/$<TARGET_FILE_NAME:_purpledb>
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_FILE:_purpledb>
-      ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/purpledb/_purpledb.pyd
-  )
   if(WIN32 AND MINGW)
-    target_link_options(_purpledb PRIVATE -static-libgcc -static-libstdc++)
+    target_link_options(_purpledb PRIVATE -static)
   endif()
 endif()
 

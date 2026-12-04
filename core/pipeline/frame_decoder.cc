@@ -1,7 +1,19 @@
 #include "core/pipeline/frame_decoder.h"
 
 #include <algorithm>
-#include <chrono>
+#include <cerrno>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <random>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -9,6 +21,53 @@
 #include <sstream>
 
 namespace purpledb {
+
+namespace {
+int RunDecoder(const std::vector<std::string>& args) {
+#ifdef _WIN32
+  std::wstring command;
+  for (const auto& arg : args) {
+    if (!command.empty()) command += L' ';
+    command += L'"';
+    size_t slashes = 0;
+    for (wchar_t c : std::filesystem::u8path(arg).wstring()) {
+      if (c == L'\\') {
+        ++slashes;
+      } else {
+        command.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        command += c;
+        slashes = 0;
+      }
+    }
+    command.append(slashes * 2, L'\\');
+    command += L'"';
+  }
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(std::filesystem::u8path(args.front()).c_str(), command.data(),
+                      nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                      &startup, &process)) return -1;
+  CloseHandle(process.hThread);
+  DWORD code = 1;
+  WaitForSingleObject(process.hProcess, INFINITE);
+  GetExitCodeProcess(process.hProcess, &code);
+  CloseHandle(process.hProcess);
+  return static_cast<int>(code);
+#else
+  std::vector<char*> argv;
+  for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
+  argv.push_back(nullptr);
+  pid_t pid;
+  if (posix_spawnp(&pid, argv[0], nullptr, nullptr, argv.data(), environ)) return -1;
+  int status;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) return -1;
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+}  // namespace
 
 FrameDecoder::FrameDecoder(Env* env, const FrameDecoderOptions& options)
     : env_(env ? env : Env::Default()), options_(options) {}
@@ -26,8 +85,6 @@ std::string FrameDecoder::ResolveFFmpegPath() const {
 
   // Check known locations
   std::vector<std::string> candidates = {
-    "ffmpeg",
-    "ffmpeg.exe",
     "/usr/bin/ffmpeg",
     "/usr/local/bin/ffmpeg",
     "/opt/homebrew/bin/ffmpeg"
@@ -41,7 +98,14 @@ std::string FrameDecoder::ResolveFFmpegPath() const {
 
   // Default to PATH lookup
 #ifdef _WIN32
-  return "ffmpeg.exe";
+  const char* path = std::getenv("PATH");
+  std::istringstream paths(path ? path : "");
+  std::string entry;
+  while (std::getline(paths, entry, ';')) {
+    auto binary = std::filesystem::u8path(entry) / "ffmpeg.exe";
+    if (binary.is_absolute() && env_->FileExists(binary.u8string())) return binary.u8string();
+  }
+  return {};
 #else
   return "ffmpeg";
 #endif
@@ -64,31 +128,35 @@ Status FrameDecoder::ExtractFrames(const std::string& video_path,
 
   std::string ffmpeg_bin = ResolveFFmpegPath();
 
-  // Create isolated temporary directory
-  std::string tmp_dir = options_.temp_dir;
-  if (tmp_dir.empty()) {
-    tmp_dir = "tmp_purpledb_frames_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-  }
-  env_->CreateDir(tmp_dir);
-
-  // Construct FFmpeg command
-  std::ostringstream cmd;
-  cmd << "\"" << ffmpeg_bin << "\" -y -i \"" << video_path << "\" "
-      << "-vf \"fps=" << options_.fps
-      << ",scale=" << options_.scale_width << ":" << options_.scale_height << "\" "
-      << "-q:v 2 -loglevel error -nostats \""
-      << tmp_dir << "/frame_%06d.jpg\"";
-
-  int ret = std::system(cmd.str().c_str());
+  if (ffmpeg_bin.empty()) return Status::NotFound("FFmpeg executable unavailable");
+  std::error_code ec;
+  auto parent = options_.temp_dir.empty() ? std::filesystem::temp_directory_path(ec)
+                                          : std::filesystem::u8path(options_.temp_dir);
+  if (ec) return Status::IOError("Cannot locate temporary directory");
+  std::filesystem::create_directories(parent, ec);
+  if (ec) return Status::IOError("Cannot create temporary directory");
+  auto dir = parent / ("purpledb-frames-" + std::to_string(std::random_device{}()));
+#ifdef _WIN32
+  bool created = std::filesystem::create_directory(dir, ec);
+#else
+  bool created = mkdir(dir.c_str(), 0700) == 0;
+#endif
+  if (!created) return Status::IOError("Cannot create private frame directory");
+  auto owner = std::shared_ptr<std::filesystem::path>(new std::filesystem::path(dir),
+      [](std::filesystem::path* path) {
+        std::error_code error;
+        std::filesystem::remove_all(*path, error);
+        delete path;
+      });
+  std::string tmp_dir = dir.u8string();
+  auto input = std::filesystem::absolute(std::filesystem::u8path(video_path), ec);
+  if (ec) return Status::InvalidArgument("Invalid input path");
+  std::ostringstream filter;
+  filter << "fps=" << options_.fps << ",scale=" << options_.scale_width << ":" << options_.scale_height;
+  int ret = RunDecoder({ffmpeg_bin, "-nostdin", "-protocol_whitelist", "file", "-i", input.u8string(),
+                        "-vf", filter.str(), "-q:v", "2", "-loglevel", "error", "-nostats",
+                        (dir / "frame_%06d.jpg").u8string()});
   if (ret != 0) {
-    // Attempt fallback: if external ffmpeg failed, try synthetic generation for testing
-    // Clean up temp dir
-    std::vector<std::string> children;
-    env_->GetChildren(tmp_dir, &children);
-    for (const auto& c : children) {
-      if (c != "." && c != "..") env_->DeleteFile(tmp_dir + "/" + c);
-    }
-    env_->DeleteDir(tmp_dir);
     return Status::IOError("FFmpeg command failed with return code: " + std::to_string(ret));
   }
 
@@ -113,7 +181,7 @@ Status FrameDecoder::ExtractFrames(const std::string& video_path,
     std::string full_path = tmp_dir + "/" + frame_files[i];
     DecodedFrame df;
     df.timestamp_sec = static_cast<double>(i) * interval;
-    df.image = ImageRef::FromFile(full_path);
+    df.image = ImageRef::FromFile(full_path, owner);
     out_frames->push_back(std::move(df));
   }
 
@@ -131,6 +199,8 @@ Status FrameDecoder::GenerateSyntheticFrames(int count,
   out_frames->clear();
 
   double interval = 1.0 / (fps > 0 ? fps : 1.0);
+  if (count < 0 || width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / 3 / height)
+    return Status::InvalidArgument("Invalid synthetic frame dimensions");
   size_t pixel_bytes = static_cast<size_t>(width * height * 3);
 
   for (int i = 0; i < count; ++i) {

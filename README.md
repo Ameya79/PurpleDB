@@ -81,6 +81,8 @@ All comparative claims and performance numbers below are verified against empiri
 
 ### Installation
 
+The Node.js package uses a local Python interpreter and the matching PurpleDB wheel. Its API and runtime requirements are in the [Node.js client guide](bindings/node/README.md).
+
 Install from TestPyPI pre-release or compile locally from source:
 
 ```bash

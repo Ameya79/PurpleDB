@@ -1,0 +1,20 @@
+{
+  "name": "purpledb",
+  "version": "1.0.0",
+  "description": "Node.js client for the PurpleDB Python engine",
+  "main": "index.cjs",
+  "files": [
+    "index.cjs",
+    "worker.py",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ameya79/PurpleDB.git",
+    "directory": "bindings/node"
+  }
+}

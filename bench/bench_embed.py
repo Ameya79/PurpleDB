@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 # Add project bindings to path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bindings" / "python"))
 
 try:
     import psutil

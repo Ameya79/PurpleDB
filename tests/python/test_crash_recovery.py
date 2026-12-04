@@ -1,4 +1,5 @@
 import os
+import signal
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import unittest
 import purpledb
 
 _WORKER_SCRIPT = """
+import os
 import sys
 import time
 import purpledb
@@ -18,7 +20,7 @@ db = purpledb.open(db_path, dim=16)
 for i in range(100):
     db.add_synthetic_video(f"crash_vid_{i:03d}", count=5, fps=1.0)
     db.sync()
-    print(f"WRITTEN:{i}", flush=True)
+    print(f"WRITTEN:{os.getpid()}:{i}", flush=True)
     time.sleep(0.01)
 
 db.close()
@@ -57,7 +59,8 @@ class TestCrashRecovery(unittest.TestCase):
             self.assertTrue(written_any, f"Worker process failed to write on cycle {cycle}")
 
             # Kill process ungracefully mid-flight
-            proc.kill()
+            worker_pid = int(line.strip().split(":")[1])
+            os.kill(worker_pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
             proc.wait(timeout=5)
 
             # Reopen database post-crash: assert no corruption, lock acquired, and valid query engine

@@ -1,4 +1,5 @@
 import os
+import signal
 import shutil
 import tempfile
 import unittest
@@ -39,13 +40,13 @@ class TestDatabaseLock(unittest.TestCase):
         import time
 
         code = (
-            "import purpledb, time; "
-            f"db = purpledb.open(r'{self.test_dir}', dim=16); "
-            "print('LOCKED', flush=True); "
+            "import os, purpledb, sys, time; "
+            "db = purpledb.open(sys.argv[1], dim=16); "
+            "print(f'LOCKED:{os.getpid()}', flush=True); "
             "time.sleep(30)"
         )
         proc = subprocess.Popen(
-            [sys.executable, "-c", code],
+            [sys.executable, "-c", code, self.test_dir],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True
@@ -60,7 +61,8 @@ class TestDatabaseLock(unittest.TestCase):
                 purpledb.open(self.test_dir, dim=16)
 
             # Abruptly kill the child process (simulating ungraceful crash)
-            proc.kill()
+            worker_pid = int(line.strip().split(":")[1])
+            os.kill(worker_pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
             proc.wait(timeout=5)
 
             # Lock must now be re-acquirable by parent

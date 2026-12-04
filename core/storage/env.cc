@@ -20,6 +20,7 @@
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -429,19 +430,13 @@ class PosixEnv : public Env {
     *lock = wlock;
     return Status::OK();
 #else
-    int fd = ::open(fname.c_str(), O_RDWR | O_CREAT, 0644);
+    int fd = ::open(fname.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) {
       return Status::IOError(fname, "cannot open lock file: " + std::string(strerror(errno)));
     }
-    struct flock fl;
-    std::memset(&fl, 0, sizeof(fl));
-    fl.l_type = F_WRLCK;
-    fl.l_whence = SEEK_SET;
-    fl.l_start = 0;
-    fl.l_len = 0;
-    if (::fcntl(fd, F_SETLK, &fl) < 0) {
+    if (::flock(fd, LOCK_EX | LOCK_NB) < 0) {
       ::close(fd);
-      return Status::IOError(fname, "Database directory is locked by another process (fcntl F_SETLK error: " + std::string(strerror(errno)) + ")");
+      return Status::IOError(fname, "Database directory is locked by another process (flock error: " + std::string(strerror(errno)) + ")");
     }
     auto* plock = new PosixFileLock;
     plock->fd = fd;
@@ -464,13 +459,6 @@ class PosixEnv : public Env {
 #else
     auto* plock = static_cast<PosixFileLock*>(lock);
     if (plock->fd >= 0) {
-      struct flock fl;
-      std::memset(&fl, 0, sizeof(fl));
-      fl.l_type = F_UNLCK;
-      fl.l_whence = SEEK_SET;
-      fl.l_start = 0;
-      fl.l_len = 0;
-      ::fcntl(plock->fd, F_SETLK, &fl);
       ::close(plock->fd);
       plock->fd = -1;
     }

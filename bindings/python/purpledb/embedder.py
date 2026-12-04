@@ -13,7 +13,6 @@ from PIL import Image
 from ._purpledb import Embedder
 from .models import (
     get_default_model_cache_dir,
-    get_fastembed_temp_cache_dir,
     has_model_weights,
 )
 
@@ -62,12 +61,9 @@ class OnnxClipEmbedder(Embedder):
             self._cache_dir = str(cache_path)
         else:
             default_dir = Path(get_default_model_cache_dir())
-            temp_cache = get_fastembed_temp_cache_dir()
 
             if has_model_weights(default_dir):
                 self._cache_dir = str(default_dir)
-            elif temp_cache and has_model_weights(temp_cache):
-                self._cache_dir = str(temp_cache)
             else:
                 raise RuntimeError(
                     f"PurpleDB ONNX CLIP ViT-B/32 model weights not found in:\n"
