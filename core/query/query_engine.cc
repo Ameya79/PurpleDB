@@ -216,8 +216,7 @@ Status QueryEngine::AddVideo(const std::string& video_path, std::string* out_vid
   Status s = pipeline_->IngestVideo(video_path, out_video_id, &moments_count);
   if (!s.ok()) return s;
 
-  index_->Sync();
-  return Status::OK();
+  return index_->Sync();
 }
 
 Status QueryEngine::AddFrames(const std::string& video_id,
@@ -233,8 +232,7 @@ Status QueryEngine::AddFrames(const std::string& video_id,
     *out_moments_count = count;
   }
 
-  index_->Sync();
-  return Status::OK();
+  return index_->Sync();
 }
 
 Status QueryEngine::DeleteVideo(const std::string& video_id) {
@@ -251,21 +249,28 @@ Status QueryEngine::DeleteVideo(const std::string& video_id) {
       break;
     }
     // k is "m" + user_key; extract user_key
-    keys_to_delete.push_back(k.ToString().substr(1));
+    auto user_key = k.ToString().substr(1);
+    if (user_key.rfind(':') == video_id.size()) keys_to_delete.push_back(std::move(user_key));
   }
 
+  Status s = it->status();
+  if (!s.ok()) return s;
   for (const auto& key : keys_to_delete) {
-    index_->Delete(key);
-    index_->db()->Delete(WriteOptions(), Slice("info:" + key));
+    s = index_->Delete(key);
+    if (!s.ok()) return s;
+    s = index_->db()->Delete(WriteOptions(), Slice("info:" + key));
+    if (!s.ok()) return s;
   }
 
   // Delete job state
-  index_->db()->Delete(WriteOptions(), Slice("j" + video_id));
-  index_->Sync();
+  s = index_->db()->Delete(WriteOptions(), Slice("j" + video_id));
+  if (!s.ok()) return s;
+  s = index_->Sync();
+  if (!s.ok()) return s;
 
   // If deleted fraction exceeds 20%, trigger index rebuild vacuum (ADR-033)
   if (index_->DeletedFraction() > 0.20) {
-    index_->RebuildIndex();
+    return index_->RebuildIndex();
   }
 
   return Status::OK();

@@ -195,7 +195,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
       meta.end_sec = m.end_sec;
       meta.thumbnail_path = "";
       meta.caption = "";
-      index_->db()->Put(Slice("info:" + m_key), Slice(meta.Serialize()));
+      s = index_->db()->Put(Slice("info:" + m_key), Slice(meta.Serialize()));
+      if (!s.ok()) return s;
 
       job.moments_count++;
     }
@@ -208,7 +209,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
     if (!s.ok()) {
       return s;
     }
-    index_->Sync();
+    s = index_->Sync();
+    if (!s.ok()) return s;
 
     // Check fault injection hook (for crash testing)
     if (options_.fault_hook && !options_.fault_hook(batch_num, batch_moments.size())) {
@@ -223,7 +225,8 @@ Status IngestPipeline::IngestFrames(const std::string& video_id,
   if (!s.ok()) {
     return s;
   }
-  index_->Sync();
+  s = index_->Sync();
+  if (!s.ok()) return s;
 
   if (out_moments_count) {
     *out_moments_count = job.moments_count;

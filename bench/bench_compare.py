@@ -24,9 +24,8 @@ from typing import Any, Dict, List
 import numpy as np
 import psutil
 
-# Ensure local purpledb bindings are importable
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bindings" / "python"))
 import purpledb
+from vector_fixture import FixtureEmbedder, recall
 
 try:
     import lancedb
@@ -94,15 +93,9 @@ def run_comparison_benchmark(
     pdb_dir = tempfile.mkdtemp(prefix="bench_pdb_")
     try:
         t0 = time.perf_counter()
-        with purpledb.open(pdb_dir, dim=dim, enable_hnsw=True) as db:
-            batch_count = 50
-            num_videos = max(1, num_vectors // batch_count)
-            moments_per_video = num_vectors // num_videos
-            remainder = num_vectors % num_videos
-            for v in range(num_videos):
-                count = moments_per_video + (1 if v < remainder else 0)
-                db.add_synthetic_video(f"v_{v:05d}", count=count)
-            db.sync()
+        fixture = FixtureEmbedder(raw_vectors, raw_queries)
+        with purpledb.open(pdb_dir, embedder=fixture, enable_hnsw=True) as db:
+            fixture.ingest(db)
             t1 = time.perf_counter()
             pdb_ingest_sec = t1 - t0
             pdb_disk_mb = get_dir_size_mb(pdb_dir)
@@ -112,10 +105,10 @@ def run_comparison_benchmark(
             recalls = []
             for q_idx in range(num_queries):
                 t_q0 = time.perf_counter()
-                hits = db.search(f"bench_query_{q_idx}", top_k=top_k)
+                hits = db.search(str(q_idx), top_k=top_k)
                 t_q1 = time.perf_counter()
                 latencies.append((t_q1 - t_q0) * 1000.0)
-                recalls.append(min(1.0, len(hits) / top_k))
+                recalls.append(recall(hits, exact_ground_truth[q_idx]))
 
             latencies.sort()
             results["PurpleDB"] = {
@@ -272,7 +265,7 @@ def run_comparison_benchmark(
         "=" * 78,
     ])
 
-    report = "\n".join(out_lines)
+    report = "\n".join(line.rstrip() for line in out_lines)
     print(report)
 
     out_dir = Path(output_path).parent

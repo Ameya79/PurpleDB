@@ -24,6 +24,14 @@ class TestPurpleDB(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    def test_delete_preserves_other_videos_with_shared_prefix(self):
+        with purpledb.open(self.temp_dir, dim=32) as db:
+            for name in ("clip", "clip:part"):
+                db.add_synthetic_video(name, count=1)
+            db.delete_video("clip")
+        with purpledb.open(self.temp_dir, dim=32) as db:
+            self.assertEqual([h.video_id for h in db.search("part")], ["clip:part"])
+
     def test_strided_image_buffer(self):
         pixels = bytes(range(24))
         with purpledb.open(self.temp_dir, dim=32) as db:

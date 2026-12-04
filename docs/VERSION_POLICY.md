@@ -39,7 +39,7 @@ The Python package provides high-level idioms over the core engine:
   1. A feature marked for deprecation will raise a standard `DeprecationWarning` for at least one MINOR release prior to removal.
   2. Deprecations are explicitly noted in `CHANGELOG.md` with recommended migration alternatives.
   3. Deprecated methods are removed only upon a MAJOR version boundary.
-- **Runtime Support**: Follows official CPython lifecycles. When a Python version reaches official End-of-Life (EOL), support will be dropped in the subsequent MINOR release. PurpleDB currently targets CPython 3.9 through 3.12.
+- **Runtime Support**: Follows official CPython lifecycles. When a Python version reaches official End-of-Life (EOL), support will be dropped in the subsequent MINOR release. PurpleDB currently targets CPython 3.9 through 3.14.
 
 ### 2.3 Internal C++ Core (`purpledb::*`)
 
@@ -63,3 +63,10 @@ PurpleDB persists data across LSM SSTables, WAL log records, `.vec` vector segme
 - **Patch Releases**: Issued as needed for bug and security fixes.
 - **Minor Releases**: Scheduled approximately quarterly, introducing non-breaking features and performance optimizations.
 - **Major Releases**: Reserved for substantial architectural transitions or breaking ABI/storage revisions, accompanied by migration guides and transition windows.
+
+
+## Registry releases
+
+Pull requests build and test wheels and a source archive. A release tag such as `v1.0.0` must match both package manifests. The tag workflow tests the engine, uploads to TestPyPI, publishes the same distributions to PyPI, and tests the packed npm client against a release wheel before publishing it.
+
+Configure trusted publishers for repository `Ameya79/PurpleDB`, workflow `release.yml`, and the matching GitHub environments `testpypi`, `pypi`, and `npm`. Configure required reviewers in the production environments if releases require manual approval. For a new npm package, establish package ownership and its trusted publisher before relying on automated publishing. Registry versions are immutable.

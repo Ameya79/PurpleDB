@@ -172,6 +172,12 @@ TEST(M5AcceptanceTest, CrashTestsCoverVectorWrites) {
     s = recovered_index->Put("post_crash_key", new_vec.data(), 16);
     ASSERT_STATUS_OK(s);
     ASSERT_TRUE(recovered_index->Contains("post_crash_key"));
+    ASSERT_STATUS_OK(recovered_index->Sync());
+    recovered_index.reset();
+    ASSERT_STATUS_OK(VectorIndex::Open(options, sub_dir, &recovered_index));
+    std::vector<float> after_reopen;
+    ASSERT_STATUS_OK(recovered_index->Get("post_crash_key", &after_reopen));
+    ASSERT_TRUE(after_reopen == new_vec);
   }
 }
 

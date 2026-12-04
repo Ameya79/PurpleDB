@@ -30,6 +30,7 @@ VectorIndex::~VectorIndex() {
 
 Status VectorIndex::Open(const VectorOptions& options, const std::string& db_path,
                          std::unique_ptr<VectorIndex>* out) {
+  if (!options.dim || !options.chunk_size) return Status::InvalidArgument("Invalid vector dimensions or chunk size");
   std::unique_ptr<DB> db;
   Status s = DB::Open(options.kv_options, db_path, &db);
   if (!s.ok()) {
@@ -64,6 +65,7 @@ Status VectorIndex::Recover() {
     auto stored_dtype = static_cast<VectorDataType>(*reinterpret_cast<const uint8_t*>(p)); p += 1;
     auto stored_metric = static_cast<MetricType>(*reinterpret_cast<const uint8_t*>(p)); p += 1;
     uint32_t model_len = DecodeFixed32(p); p += 4;
+    if (model_len != stored_lock.size() - 10) return Status::Corruption("Invalid model lock length");
     std::string stored_model_id(p, model_len);
 
     if (stored_dim != options_.dim || stored_dtype != options_.dtype ||
@@ -91,10 +93,11 @@ Status VectorIndex::Recover() {
 
   std::string next_vid_str;
   s = db_->Get(Slice(next_vid_key), &next_vid_str);
-  if (s.ok() && next_vid_str.size() == 8) {
+  if (s.ok()) {
+    if (next_vid_str.size() != 8) return Status::Corruption("Invalid vector count");
     next_vector_id_ = DecodeFixed64(next_vid_str.data());
-  } else {
-    next_vector_id_ = 0;
+  } else if (!s.IsNotFound()) {
+    return s;
   }
 
   // 3. Recover DeleteBitmap
@@ -105,19 +108,30 @@ Status VectorIndex::Recover() {
   std::string bm_str;
   s = db_->Get(Slice(bm_key), &bm_str);
   if (s.ok()) {
-    delete_bitmap_.Deserialize(Slice(bm_str));
-  } else {
-    delete_bitmap_.Reset();
+    s = delete_bitmap_.Deserialize(Slice(bm_str));
+    if (!s.ok()) return s;
+  } else if (!s.IsNotFound()) {
+    return s;
   }
-  delete_bitmap_.SetTotalCount(next_vector_id_);
 
   // 4. Load vector segment file
   std::string segment_path = db_path_ + "/000001.vec";
   Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
-  if (env->FileExists(segment_path)) {
+  bool existing_segment = env->FileExists(segment_path);
+  bool resume = false;
+  VectorSegmentHeader header;
+  if (existing_segment) {
     std::unique_ptr<VectorSegmentReader> reader;
     s = VectorSegmentReader::Open(env, segment_path, &reader);
     if (!s.ok()) return s;
+    header = reader->header();
+    if (header.dim != options_.dim || header.dtype != options_.dtype || header.metric != options_.metric) {
+      return Status::Corruption("Vector segment format differs from database model");
+    }
+    uint64_t bytes;
+    s = env->GetFileSize(segment_path, &bytes);
+    if (!s.ok()) return s;
+    resume = reader->ValidBytes() == bytes && reader->VectorCount() == next_vector_id_;
     s = reader->ReadAllVectors(&flat_vectors_);
     if (!s.ok()) return s;
   }
@@ -133,19 +147,34 @@ Status VectorIndex::Recover() {
     recovered_vec_count = next_vector_id_;
   }
 
-  // Re-open active segment writer in append mode or create
-  s = VectorSegmentWriter::Create(env, segment_path, options_.dim,
-                                  options_.dtype, options_.metric,
-                                  options_.chunk_size, options_.model_id,
-                                  &segment_writer_);
+  if (resume) {
+    s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
+  } else {
+    // Keep the original segment until its recovered prefix is durable.
+    const std::string destination = existing_segment ? segment_path + ".recovering" : segment_path;
+    s = VectorSegmentWriter::Create(env, destination, options_.dim, options_.dtype, options_.metric,
+                                    options_.chunk_size, options_.model_id, &segment_writer_);
+    if (!s.ok()) return s;
+    if (existing_segment) {
+      for (size_t i = 0; i < recovered_vec_count; ++i) {
+        s = segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
+        if (!s.ok()) return s;
+      }
+      s = segment_writer_->Sync();
+      if (!s.ok()) return s;
+      header = segment_writer_->header();
+      s = segment_writer_->Close();
+      if (!s.ok()) return s;
+      segment_writer_.reset();
+      s = env->RenameFile(destination, segment_path);
+      if (!s.ok()) return s;
+      s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
+    }
+  }
   if (!s.ok()) return s;
 
-  // Re-populate existing vectors into the writer buffer so future appends align
-  for (size_t i = 0; i < recovered_vec_count; ++i) {
-    segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
-  }
-  segment_writer_->Flush();
-
+  delete_bitmap_.SetTotalCount(next_vector_id_);
+  WriteBatch stale_keys;
   // 5. Rebuild key_to_id_ and id_to_key_ from LSM tree
   std::unique_ptr<Iterator> it = db_->NewIterator(ReadOptions());
   std::string moment_prefix;
@@ -163,9 +192,22 @@ Status VectorIndex::Recover() {
         key_to_id_[user_key] = vid;
         id_to_key_[vid] = user_key;
       } else if (vid >= recovered_vec_count) {
-        delete_bitmap_.MarkDeleted(vid);
+        stale_keys.Delete(k);
+        stale_keys.Delete(Slice(std::string(1, kPrefixVectorMap) + v.ToString()));
+        stale_keys.Delete(Slice("info:" + user_key));
       }
     }
+  }
+
+  if (!it->status().ok()) return it->status();
+  it.reset();
+  if (stale_keys.Count()) {
+    std::string count;
+    PutFixed64(&count, next_vector_id_);
+    stale_keys.Put(Slice(next_vid_key), Slice(count));
+    stale_keys.Put(Slice(bm_key), Slice(delete_bitmap_.Serialize()));
+    s = db_->Write(WriteOptions(), &stale_keys);
+    if (!s.ok()) return s;
   }
 
   // 6. Initialize or restore HNSW graph index
@@ -474,10 +516,7 @@ Status VectorIndex::Flush() {
     Status s = segment_writer_->Flush();
     if (!s.ok()) return s;
   }
-  if (hnsw_) {
-    SaveHNSWSnapshot();
-  }
-  return Status::OK();
+  return SaveHNSWSnapshot();
 }
 
 Status VectorIndex::Sync() {
@@ -485,10 +524,12 @@ Status VectorIndex::Sync() {
     Status s = segment_writer_->Sync();
     if (!s.ok()) return s;
   }
-  if (hnsw_) {
-    SaveHNSWSnapshot();
-  }
-  return Status::OK();
+  WriteBatch barrier;
+  WriteOptions write_options;
+  write_options.sync = true;
+  Status s = db_->Write(write_options, &barrier);
+  if (!s.ok()) return s;
+  return SaveHNSWSnapshot();
 }
 
 }  // namespace purpledb

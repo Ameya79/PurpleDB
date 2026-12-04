@@ -310,11 +310,13 @@ Status DBImpl::Delete(const WriteOptions& options, const Slice& key) {
 }
 
 Status DBImpl::Write(const WriteOptions& options, WriteBatch* updates) {
-  if (updates == nullptr || updates->Count() == 0) {
+  if (updates == nullptr) {
     return Status::OK();
   }
 
   std::unique_lock<std::mutex> lock(mutex_);
+
+  if (updates->Count() == 0) return options.sync ? log_file_->Sync() : Status::OK();
 
   // Backpressure & write throttling:
   // If Level 0 has too many files, compaction is falling behind.

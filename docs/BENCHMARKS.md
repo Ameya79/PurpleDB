@@ -22,9 +22,9 @@ Measured on identical 512-dimensional normalized vectors and queries using `benc
 
 | Engine | Ingest Throughput | Search Latency (p50) | Recall@10 | Storage Footprint | Primary Design Target |
 |:---|:---|:---|:---|:---|:---|
-| **PurpleDB** | **931.3 vectors/sec** | **0.05 ms** | **100.0%** | **1.64 MB** | Video-native embedded retrieval |
-| **LanceDB** | 4,314.3 vectors/sec | 16.19 ms | 100.0% | 1.96 MB | Multimodal columnar tables & cloud OLAP |
-| **FAISS (HNSW)** | 6,554.5 vectors/sec | 0.21 ms | 93.7% | 2.09 MB | Pure in-memory vector math library |
+| **PurpleDB** | **92.8 vectors/sec** | **0.41 ms** | **95.3%** | **2.62 MB** | Video-native embedded retrieval |
+| **LanceDB** | 5,114.2 vectors/sec | 19.29 ms | 100.0% | 1.96 MB | Multimodal columnar tables & cloud OLAP |
+| **FAISS (HNSW)** | 6,401.5 vectors/sec | 0.18 ms | 93.7% | 2.09 MB | Pure in-memory vector math library |
 
 ### Transparent Analysis: Wins and Losses
 
@@ -39,14 +39,14 @@ Measured on identical 512-dimensional normalized vectors and queries using `benc
    - Durable WiscKey LSM key-value store combined with append-only `.vec` segment logs.
    - Instant restart with snapshot recovery without needing to rebuild indices from scratch.
 3. **Query Latency on Small-to-Medium Working Sets**:
-   - Sub-millisecond point lookups and vector traversals (0.05 ms p50) on local SSDs.
+   - Sub-millisecond point lookups and vector traversals (0.41 ms p50) on local SSDs.
 
 #### Where PurpleDB Loses (Honest Trade-offs):
 1. **Columnar Big Data & Cloud Scale (LanceDB Win)**:
-   - LanceDB is significantly faster for batch columnar ingestion (4,314 vec/s vs 931 vec/s) and provides seamless Apache Arrow integration and cloud object storage (AWS S3, Azure Blob).
+   - LanceDB is significantly faster for batch columnar ingestion (5,114 vec/s vs 93 vec/s) and provides seamless Apache Arrow integration and cloud object storage (AWS S3, Azure Blob).
    - PurpleDB is an embedded database for local video retrieval; it is **not** a general-purpose columnar data warehouse.
 2. **Raw In-Memory GPU Batch Throughput (FAISS Win)**:
-   - FAISS achieves higher raw in-memory throughput (6,554 vec/s build, millions of QPS with GPU CUDA matrix multiplications) because it performs pure in-memory math without persistent disk storage or ACID logging.
+   - FAISS achieves higher raw in-memory throughput (6,402 vec/s build, millions of QPS with GPU CUDA matrix multiplications) because it performs pure in-memory math without persistent disk storage or ACID logging.
    - PurpleDB prioritizes persistent, durable storage with transactional crash recovery over pure volatile in-memory indexing.
 
 ### Reproducing the Comparison
@@ -81,22 +81,14 @@ python bench/bench_embed.py --frames 32 --batch-size 32 --device cpu
 
 ## 4. End-to-End Video Retrieval & Recall Benchmark
 
-Measured with `bench/benchmark_real_dataset.py` on 512-dimensional vectors with HNSW ($M=16, efSearch=64$):
+This seeded workload indexed 1,000 normalized 128-dimensional vectors and ran 200 queries. The benchmark computes recall by intersecting returned IDs with the exact top ten IDs for each query.
 
-| Metric | Measured Value | Notes |
-|:---|:---|:---|
-| **Vectors Indexed** | 1,000 | Synthetic moments with real-content visual generation |
-| **Ingest Time** | 2.319 sec | End-to-end with LSM metadata & HNSW graph indexing |
-| **Ingest Throughput** | 431.2 moments/sec | Single-process local ingestion |
-| **Disk Footprint** | 1.66 MB | Total database size on disk (~1.7 KB/vector) |
-| **Peak RAM (RSS)** | 45.1 MB | Process memory footprint during active search |
-| **Search Latency (p50)** | 0.129 ms | Median top-10 query latency |
-| **Search Latency (p95)** | 0.288 ms | 95th percentile latency |
-| **Recall@10** | **100.0%** | Agreement with brute-force exact cosine scan |
+| Recall@10 | p50 | p95 | p99 | Ingest throughput | Database size |
+|---|---|---|---|---|---|
+| 99.5% | 0.093 ms | 0.131 ms | 0.301 ms | 65.3 moments/sec | 1.16 MB |
 
-### Reproducing Retrieval Benchmarks
 ```bash
-python bench/benchmark_real_dataset.py --vectors 1000 --queries 30
+python bench/benchmark_real_dataset.py --vectors 1000 --dim 128 --queries 200
 ```
 Raw results are committed under [`bench/results/retrieval_benchmark.txt`](../bench/results/retrieval_benchmark.txt).
 

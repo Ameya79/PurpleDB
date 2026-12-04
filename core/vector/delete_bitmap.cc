@@ -72,8 +72,19 @@ uint64_t DeleteBitmap::TotalCount() const {
 
 void DeleteBitmap::SetTotalCount(uint64_t total) {
   std::lock_guard<std::mutex> lock(mutex_);
+  uint64_t num_words = total / 64 + (total % 64 != 0);
+  if (total < total_count_) {
+    words_.resize(num_words);
+    if (total % 64) words_.back() &= (uint64_t{1} << (total % 64)) - 1;
+    deleted_count_ = 0;
+    for (auto word : words_) {
+      while (word) {
+        word &= word - 1;
+        ++deleted_count_;
+      }
+    }
+  }
   total_count_ = total;
-  uint64_t num_words = (total + 63) / 64;
   if (num_words > words_.size()) {
     words_.resize(num_words, 0);
   }
@@ -147,7 +158,7 @@ Status DeleteBitmap::Deserialize(const Slice& src) {
   uint64_t num_words = DecodeFixed64(p);
   p += 8;
 
-  if (payload_len < 32 + num_words * 8) {
+  if (num_words > (payload_len - 32) / 8 || total / 64 + (total % 64 != 0) > num_words || deleted > total) {
     return Status::Corruption("DeleteBitmap: truncated word array");
   }
 

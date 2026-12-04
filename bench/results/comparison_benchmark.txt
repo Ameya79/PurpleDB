@@ -3,11 +3,11 @@
 ==============================================================================
 Vectors: 1,000 | Dimension: 512 | Queries: 30 | Metric: Inner Product/Cosine
 ------------------------------------------------------------------------------
-Engine           | Ingest (vec/s)  | p50 Latency  | Recall@10  | Disk (MB) 
+Engine           | Ingest (vec/s)  | p50 Latency  | Recall@10  | Disk (MB)
 ------------------------------------------------------------------------------
-PurpleDB         | 931.3           | 0.05 ms      | 100.0%     | 1.64 MB   
-LanceDB          | 4,314.3         | 16.19 ms     | 100.0%     | 1.96 MB   
-FAISS (HNSW)     | 6,554.5         | 0.21 ms      | 93.7%      | 2.09 MB   
+PurpleDB         | 92.8            | 0.41 ms      | 95.3%      | 2.62 MB
+LanceDB          | 5,114.2         | 19.29 ms     | 100.0%     | 1.96 MB
+FAISS (HNSW)     | 6,401.5         | 0.18 ms      | 93.7%      | 2.09 MB
 ------------------------------------------------------------------------------
 
 ### Architectural Positioning & Trade-offs (Wins and Losses)

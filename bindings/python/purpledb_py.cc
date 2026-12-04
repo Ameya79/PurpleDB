@@ -339,7 +339,7 @@ class PyPurpleDB {
   }
 
   void Close() {
-    CloseInternal();
+    ThrowIfError(CloseInternal());
   }
 
   bool IsClosed() const {
@@ -360,13 +360,15 @@ class PyPurpleDB {
     }
   }
 
-  void CloseInternal() {
+  Status CloseInternal() {
     if (!closed_ && engine_) {
       if (active_calls_) throw std::runtime_error("Database has active operations");
       closed_ = true;
-      engine_->Sync();
+      Status s = engine_->Sync();
       engine_.reset();
+      return s;
     }
+    return Status::OK();
   }
 
   std::unique_ptr<QueryEngine> engine_;

@@ -65,6 +65,10 @@ Status VectorSegmentHeader::Decode(const Slice& src, VectorSegmentHeader* out) {
   out->chunk_size = DecodeFixed32(p); p += 4;
   out->model_id_length = DecodeFixed16(p); p += 2;
 
+  if (!out->dim || !out->chunk_size || out->model_id_length > sizeof(out->model_id) ||
+      (out->dtype != VectorDataType::kFloat32 && out->dtype != VectorDataType::kInt8)) {
+    return Status::Corruption("Invalid vector segment header fields");
+  }
   std::memcpy(out->model_id, p, 30); p += 30;
   out->crc32c = expected_crc;
 
@@ -79,7 +83,7 @@ VectorSegmentWriter::VectorSegmentWriter(Env* env,
                                          std::unique_ptr<WritableFile> file,
                                          const VectorSegmentHeader& header)
     : env_(env), file_(std::move(file)), header_(header) {
-  chunk_buffer_.reserve(header_.chunk_size * VectorSizeBytes());
+
 }
 
 VectorSegmentWriter::~VectorSegmentWriter() {
@@ -126,6 +130,21 @@ Status VectorSegmentWriter::Create(Env* env, const std::string& filename,
       new VectorSegmentWriter(env, std::move(file), hdr));
   writer->file_size_ = encoded_hdr.size();
   *out = std::move(writer);
+  return Status::OK();
+}
+
+Status VectorSegmentWriter::Resume(Env* env, const std::string& filename,
+                                   const VectorSegmentHeader& header, uint64_t count,
+                                   std::unique_ptr<VectorSegmentWriter>* out) {
+  uint64_t size;
+  Status s = env->GetFileSize(filename, &size);
+  if (!s.ok()) return s;
+  std::unique_ptr<WritableFile> file;
+  s = env->NewAppendableFile(filename, &file);
+  if (!s.ok()) return s;
+  out->reset(new VectorSegmentWriter(env, std::move(file), header));
+  (*out)->file_size_ = size;
+  (*out)->vector_count_ = count;
   return Status::OK();
 }
 
@@ -220,12 +239,11 @@ Status VectorSegmentWriter::Sync() {
 }
 
 Status VectorSegmentWriter::Close() {
+  if (!file_) return Status::OK();
   Status s = Flush();
-  if (file_) {
-    file_->Close();
-    file_.reset();
-  }
-  return s;
+  Status close_status = file_->Close();
+  file_.reset();
+  return s.ok() ? close_status : s;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,14 +293,18 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
                         : (sizeof(float) + hdr.dim);
 
   size_t full_chunk_payload_size = hdr.chunk_size * vec_size;
-  std::vector<char> chunk_raw(full_chunk_payload_size + 4);
+  uint64_t file_size;
+  s = env->GetFileSize(filename, &file_size);
+  if (!s.ok()) return s;
+  std::vector<char> chunk_raw;
 
   while (true) {
     // Read the first 4 bytes of next chunk (either tag or first 4 bytes of vector 0)
     char tag_buf[4];
     Slice tag_slice;
     s = parse_file->Read(4, &tag_slice, tag_buf);
-    if (!s.ok() || tag_slice.size() == 0) {
+    if (!s.ok()) return s;
+    if (tag_slice.size() == 0) {
       // Reached clean EOF
       break;
     }
@@ -297,19 +319,24 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
       char count_buf[4];
       Slice count_slice;
       s = parse_file->Read(4, &count_slice, count_buf);
-      if (!s.ok() || count_slice.size() < 4) break;
+      if (!s.ok()) return s;
+      if (count_slice.size() < 4) break;
 
       uint32_t count = DecodeFixed32(count_buf);
+      if (!count || count > hdr.chunk_size) return Status::Corruption("Invalid partial vector count");
+      if (count > (file_size - reader->valid_bytes_) / vec_size) break;
       size_t payload_size = count * vec_size;
       std::vector<char> partial_payload(payload_size);
       Slice payload_slice;
       s = parse_file->Read(payload_size, &payload_slice, partial_payload.data());
-      if (!s.ok() || payload_slice.size() < payload_size) break;
+      if (!s.ok()) return s;
+      if (payload_slice.size() < payload_size) break;
 
       char crc_buf[4];
       Slice crc_slice;
       s = parse_file->Read(4, &crc_slice, crc_buf);
-      if (!s.ok() || crc_slice.size() < 4) break;
+      if (!s.ok()) return s;
+      if (crc_slice.size() < 4) break;
 
       uint32_t expected_crc = DecodeFixed32(crc_buf);
       std::string header_data;
@@ -322,6 +349,7 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
         break;
       }
 
+      reader->valid_bytes_ += 12 + payload_size;
       // Unpack vectors
       const char* p = payload_slice.data();
       for (uint32_t i = 0; i < count; ++i) {
@@ -330,7 +358,8 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
           reader->cached_vectors_.insert(reader->cached_vectors_.end(), fvec, fvec + hdr.dim);
           p += hdr.dim * sizeof(float);
         } else {
-          float scale = *reinterpret_cast<const float*>(p);
+          float scale;
+          std::memcpy(&scale, p, sizeof(scale));
           p += sizeof(float);
           const int8_t* qvec = reinterpret_cast<const int8_t*>(p);
           size_t cur_size = reader->cached_vectors_.size();
@@ -342,17 +371,21 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
       }
     } else {
       // Full chunk: tag_buf is the first 4 bytes of vector 0 payload
+      if (hdr.chunk_size > (file_size - reader->valid_bytes_) / vec_size) break;
+      chunk_raw.resize(full_chunk_payload_size);
       std::memcpy(chunk_raw.data(), tag_buf, 4);
       size_t remaining_payload = full_chunk_payload_size - 4;
 
       Slice rem_slice;
       s = parse_file->Read(remaining_payload, &rem_slice, chunk_raw.data() + 4);
-      if (!s.ok() || rem_slice.size() < remaining_payload) break;
+      if (!s.ok()) return s;
+      if (rem_slice.size() < remaining_payload) break;
 
       char crc_buf[4];
       Slice crc_slice;
       s = parse_file->Read(4, &crc_slice, crc_buf);
-      if (!s.ok() || crc_slice.size() < 4) break;
+      if (!s.ok()) return s;
+      if (crc_slice.size() < 4) break;
 
       uint32_t expected_crc = DecodeFixed32(crc_buf);
       uint32_t actual_crc = crc32c::Mask(crc32c::Value(chunk_raw.data(), full_chunk_payload_size));
@@ -361,6 +394,7 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
         break;
       }
 
+      reader->valid_bytes_ += full_chunk_payload_size + 4;
       // Unpack all vectors in full chunk
       const char* p = chunk_raw.data();
       for (uint32_t i = 0; i < hdr.chunk_size; ++i) {
@@ -369,7 +403,8 @@ Status VectorSegmentReader::Open(Env* env, const std::string& filename,
           reader->cached_vectors_.insert(reader->cached_vectors_.end(), fvec, fvec + hdr.dim);
           p += hdr.dim * sizeof(float);
         } else {
-          float scale = *reinterpret_cast<const float*>(p);
+          float scale;
+          std::memcpy(&scale, p, sizeof(scale));
           p += sizeof(float);
           const int8_t* qvec = reinterpret_cast<const int8_t*>(p);
           size_t cur_size = reader->cached_vectors_.size();

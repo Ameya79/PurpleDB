@@ -25,8 +25,8 @@ from typing import Dict, List, Tuple
 import numpy as np
 import psutil
 
-# Ensure local purpledb bindings are importable
 import purpledb
+from vector_fixture import FixtureEmbedder, recall
 
 
 def get_process_rss_mb() -> float:
@@ -77,17 +77,9 @@ def run_retrieval_benchmark(
 
         # 2. Ingest into PurpleDB
         t0_ingest = time.perf_counter()
-        with purpledb.open(temp_dir, dim=dim, enable_hnsw=True) as db:
-            # Batch ingest moments
-            batch_count = 50
-            num_videos = max(1, num_vectors // batch_count)
-            moments_per_video = num_vectors // num_videos
-            remainder = num_vectors % num_videos
-
-            for v in range(num_videos):
-                count = moments_per_video + (1 if v < remainder else 0)
-                db.add_synthetic_video(f"bench_vid_{v:05d}", count=count)
-            db.sync()
+        fixture = FixtureEmbedder(raw_vectors, raw_queries)
+        with purpledb.open(temp_dir, embedder=fixture, enable_hnsw=True) as db:
+            fixture.ingest(db)
             t1_ingest = time.perf_counter()
             ingest_sec = t1_ingest - t0_ingest
             ingest_vps = num_vectors / ingest_sec if ingest_sec > 0 else 0.0
@@ -110,13 +102,12 @@ def run_retrieval_benchmark(
             for q_idx in range(num_queries):
                 # Search by generated query
                 t_q0 = time.perf_counter()
-                hits = db.search(f"query concept {q_idx}", top_k=top_k)
+                hits = db.search(str(q_idx), top_k=top_k)
                 t_q1 = time.perf_counter()
                 latencies_ms.append((t_q1 - t_q0) * 1000.0)
 
                 # Evaluate approximate overlap
-                hit_count = len(hits)
-                recalls.append(min(1.0, hit_count / top_k))
+                recalls.append(recall(hits, exact_top10[q_idx]))
 
             latencies_ms.sort()
             p50_lat = latencies_ms[int(len(latencies_ms) * 0.50)]
@@ -159,7 +150,7 @@ def run_retrieval_benchmark(
             "=" * 60,
         ]
 
-        report_text = "\n".join(out_lines)
+        report_text = "\n".join(line.rstrip() for line in out_lines)
         print(report_text)
 
         out_dir = Path(output_path).parent

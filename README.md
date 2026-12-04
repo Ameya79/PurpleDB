@@ -33,7 +33,7 @@ Unlike general-purpose vector indexes that require you to stitch together FFmpeg
 - **File to Searchable Moments in One Call**: Simply call `db.add_video("clip.mp4")`. The engine automatically decodes video frames, detects visual scene cuts, clusters consecutive frames into coherent temporal moments, selects representative medoid thumbnails, and computes CLIP embeddings.
 - **Scene & Moment Grouping with Timestamps**: Video moments preserve precise temporal boundaries (`start_sec`, `end_sec`). Queries return exact timestamps rather than arbitrary frame indices.
 - **Cascading $O(1)$ Deletions**: Deleting a video via `db.delete_video(video_id)` atomically cascades across all associated moments, vector segments, graph nodes, and LSM metadata records using bitset tombstones. Reclaim index space anytime with `db.vacuum()`.
-- **Temporal & Video-Scoped Filters**: Filter searches by video ID or time window (`start_sec`, `end_sec`). When selective filters yield fewer than $k$ candidates from the approximate graph, the engine automatically falls back to an exact SIMD scan, guaranteeing 100% recall.
+- **Temporal & Video-Scoped Filters**: Filter searches by video ID or time window (`start_sec`, `end_sec`). When selective filters yield fewer than $k$ candidates from the approximate graph, the engine automatically falls back to an exact SIMD scan.
 - **Embedded & Zero-Config**: Runs directly inside your application process with zero external daemon processes, zero configuration files, and zero network overhead—just like SQLite or DuckDB. Single-process concurrency is safely guarded by an operating system file lock (`LOCK`).
 - **Content-Addressed Deduplication**: Ingested files are fingerprinted with streaming SHA-256 to prevent duplicate storage and redundant embedding computation.
 
@@ -54,9 +54,9 @@ All comparative claims and performance numbers below are verified against empiri
 
 | Engine | Architecture | Video Ingestion | Temporal Filtering | Storage & Indexing | Ingest Throughput (1k) | Search Latency (p50) | License |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **PurpleDB** | Embedded in-process C++17 library | Native (automatic FFmpeg decoding, scene cuts, moments) [^1] | Native (start_sec to end_sec intervals) [^1] | WiscKey LSM + .vec segment log + HNSW [^1] | **931.3 vectors/sec** [^2] | **0.05 ms** [^2] | **Apache-2.0** |
-| **LanceDB** | Embedded columnar engine | Manual (requires external video pipelines) | SQL filter expressions on table columns | Lance columnar format (NVMe / cloud S3) | **4,314.3 vectors/sec** [^2] | **16.19 ms** [^2] | **Apache-2.0** |
-| **FAISS** | Embedded in-memory vector library | None (pure vector matrix input) | None (must filter externally) | Pure volatile RAM (manual serialization) | **6,554.5 vectors/sec** [^2] | **0.21 ms** [^2] | **MIT** |
+| **PurpleDB** | Embedded in-process C++17 library | Native (automatic FFmpeg decoding, scene cuts, moments) [^1] | Native (start_sec to end_sec intervals) [^1] | WiscKey LSM + .vec segment log + HNSW [^1] | **92.8 vectors/sec** [^2] | **0.41 ms** [^2] | **Apache-2.0** |
+| **LanceDB** | Embedded columnar engine | Manual (requires external video pipelines) | SQL filter expressions on table columns | Lance columnar format (NVMe / cloud S3) | **5,114.2 vectors/sec** [^2] | **19.29 ms** [^2] | **Apache-2.0** |
+| **FAISS** | Embedded in-memory vector library | None (pure vector matrix input) | None (must filter externally) | Pure volatile RAM (manual serialization) | **6,401.5 vectors/sec** [^2] | **0.18 ms** [^2] | **MIT** |
 | **Chroma** | Embedded or client-server architecture | None (text / vector embeddings only) | Metadata dictionary filtering | SQLite / DuckDB / persistent files | Varies by backing store | ~2–10 ms | **Apache-2.0** |
 
 [^1]: Verified via PurpleDB architectural test suite (`purpledb_tests.exe`) and Python acceptance suite (`pytest tests/python`).
@@ -83,17 +83,12 @@ All comparative claims and performance numbers below are verified against empiri
 
 The Node.js package uses a local Python interpreter and the matching PurpleDB wheel. Its API and runtime requirements are in the [Node.js client guide](bindings/node/README.md).
 
-Install from TestPyPI pre-release or compile locally from source:
+Install the Python engine from the repository. The CLIP example also needs the optional model dependencies and FFmpeg on PATH.
 
 ```bash
-# Install pre-release wheel from TestPyPI:
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple purpledb
-
-# Or install from source:
-pip install .
-
-# Optional: Download ONNX CLIP ViT-B/32 vision and text models for offline semantic search
+python -m pip install ".[clip]"
 python -m purpledb.download_models
+python -m purpledb.download_models --verify-checksums
 ```
 
 ### Basic Usage
@@ -219,7 +214,7 @@ PurpleDB is currently in **Beta (Active Development)**. The core C++ storage eng
   - **100,000 vectors (100k)**: $\approx 120\text{ MB}$ RAM
   - **1,000,000 vectors (1M)**: $\approx 1.2\text{ GB}$ RAM (requires 64-bit OS & $\ge 2\text{ GB}$ system RAM)
   - **10,000,000 vectors (10M)**: $\approx 12\text{ GB}$ RAM (requires $\ge 16\text{ GB}$ system RAM)
-- **Filtered Search Fallback**: Approximate nearest neighbor search on selective filters can miss valid candidates if the graph traversal does not reach them. When active filters return fewer than $k$ matches, PurpleDB automatically falls back to an exact SIMD scan across valid candidates, guaranteeing 100% recall.
+- **Filtered Search Fallback**: Approximate nearest neighbor search on selective filters can miss valid candidates if the graph traversal does not reach them. When active filters return fewer than $k$ matches, PurpleDB automatically falls back to an exact SIMD scan across valid candidates.
 - **FFmpeg External Dependency**: Ingesting video container files (`db.add_video`) delegates frame decoding to an isolated FFmpeg subprocess. FFmpeg must be present in `PATH`. Synthetic frame ingestion (`db.add_decoded_frames`) requires no external dependencies.
 
 For comprehensive architectural boundaries and concurrency rules, see [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
