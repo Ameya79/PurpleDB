@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "cmake>=3.16", "wheel", "pybind11>=3.0"]
+requires = ["setuptools>=77", "cmake>=3.18", "wheel", "pybind11>=3.0"]
 build-backend = "setuptools.build_meta"
 
 [project]

@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,7 +42,10 @@ class ImageRef {
     ref.channels_ = channels;
     ref.is_file_ = false;
     if (data && width > 0 && height > 0 && channels > 0) {
-      size_t size = static_cast<size_t>(width * height * channels);
+      if (width > std::numeric_limits<int>::max() / channels / height) {
+        throw std::invalid_argument("RGB frame dimensions are too large");
+      }
+      size_t size = static_cast<size_t>(width) * height * channels;
       ref.data_.assign(data, data + size);
     }
     return ref;

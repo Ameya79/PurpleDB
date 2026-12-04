@@ -12,6 +12,10 @@ permissions:
   contents: read
 
 jobs:
+  test_release:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -31,6 +35,8 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Build wheels via cibuildwheel
+        env:
+          CIBW_ENVIRONMENT: "CMAKE_BUILD_PARALLEL_LEVEL=3"
         uses: pypa/cibuildwheel@v3.3.1
 
       - name: Upload wheel artifacts
@@ -70,7 +76,7 @@ jobs:
       id-token: write
     environment: testpypi
     name: Publish distribution to TestPyPI
-    needs: [build_wheels, build_sdist, check_version]
+    needs: [build_wheels, build_sdist, check_version, test_release]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
