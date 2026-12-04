@@ -32,6 +32,8 @@ Status QueryEngine::Open(const std::string& db_path,
     return Status::InvalidArgument("out cannot be nullptr");
   }
 
+  if (embedder->dim() <= 0) return Status::InvalidArgument("Embedder dimension must be positive");
+
   VectorOptions v_opts = options.vector_options;
   v_opts.dim = static_cast<uint32_t>(embedder->dim());
   v_opts.model_id = embedder->model_id();
@@ -70,6 +72,9 @@ Status QueryEngine::SearchText(const std::string& query,
   std::vector<float> query_vec;
   Status s = embedder_->EmbedText(query, &query_vec);
   if (!s.ok()) return s;
+  if (query_vec.size() != static_cast<size_t>(embedder_->dim())) {
+    return Status::InvalidArgument("Query embedding has incorrect dimension");
+  }
 
   // Determine over-fetch factor to satisfy metadata predicates
   size_t overfetch = (!filter.video_id.empty() || filter.start_sec >= 0.0 || filter.end_sec >= 0.0) ? 8 : 2;
@@ -113,6 +118,9 @@ Status QueryEngine::SearchByExample(const ImageRef& image,
   std::vector<float> query_vec;
   Status s = embedder_->EmbedImages(batch, &query_vec);
   if (!s.ok()) return s;
+  if (query_vec.size() != static_cast<size_t>(embedder_->dim())) {
+    return Status::InvalidArgument("Query embedding has incorrect dimension");
+  }
 
   size_t overfetch = (!filter.video_id.empty() || filter.start_sec >= 0.0 || filter.end_sec >= 0.0) ? 8 : 2;
   size_t candidate_k = std::max(size_t{32}, static_cast<size_t>(top_k) * overfetch);

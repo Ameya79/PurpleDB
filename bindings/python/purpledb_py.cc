@@ -48,7 +48,6 @@ class PyEmbedder : public Embedder {
  public:
   using Embedder::Embedder;
 
-  py::object py_obj;
   std::string py_model_id{"clip-vit-b-32"};
   int py_dim{512};
   int py_max_batch{64};
@@ -61,7 +60,7 @@ class PyEmbedder : public Embedder {
                      std::vector<float>* out_matrix) override {
     py::gil_scoped_acquire acquire;
     try {
-      py::object self = py_obj.is_none() ? py::cast(this) : py_obj;
+      py::object self = py::cast(this, py::return_value_policy::reference);
       py::function fn;
       if (py::hasattr(self, "embed_images")) {
         fn = self.attr("embed_images");
@@ -105,7 +104,7 @@ class PyEmbedder : public Embedder {
                    std::vector<float>* out_vector) override {
     py::gil_scoped_acquire acquire;
     try {
-      py::object self = py_obj.is_none() ? py::cast(this) : py_obj;
+      py::object self = py::cast(this, py::return_value_policy::reference);
       py::function fn;
       if (py::hasattr(self, "embed_text")) {
         fn = self.attr("embed_text");
@@ -157,10 +156,6 @@ class PyPurpleDB {
     std::shared_ptr<Embedder> embedder = nullptr;
     if (!custom_embedder_obj.is_none()) {
       embedder = custom_embedder_obj.cast<std::shared_ptr<Embedder>>();
-      auto* py_emb = dynamic_cast<PyEmbedder*>(embedder.get());
-      if (py_emb) {
-        py_emb->py_obj = custom_embedder_obj;
-      }
     }
 
     if (!embedder) {

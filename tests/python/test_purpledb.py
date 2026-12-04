@@ -24,6 +24,15 @@ class TestPurpleDB(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    def test_strided_image_buffer(self):
+        pixels = bytes(range(24))
+        with purpledb.open(self.temp_dir, dim=32) as db:
+            view = memoryview(pixels)[::2]
+            db.add_decoded_frames("strided", [(view, 0.0)], 2, 2)
+            hits = db.search_by_image(view, 2, 2)
+            self.assertEqual([h.video_id for h in hits], ["strided"])
+            self.assertEqual(hits[0].score, db.search_by_image(bytes(view), 2, 2)[0].score)
+
     def test_open_close_lifecycle(self):
         db = purpledb.open(self.temp_dir, dim=32)
         self.assertFalse(db.is_closed)
