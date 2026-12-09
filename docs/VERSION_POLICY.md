@@ -25,7 +25,7 @@ PurpleDB exposes three distinct interfaces, each governed by specific stability 
 The C99 ABI is the **primary stable interface** for PurpleDB and the foundation for all language bindings (Python, Rust, Go, Node.js):
 
 - **Opaque Handles**: Internal structs (`pdb_t`, `pdb_options_t`, `pdb_query_t`, `pdb_result_t`) are opaque pointers. Internal memory layouts are never exposed directly to callers.
-- **Error Handling**: Functions return error codes or use `pdb_last_error(pdb_t*)`. No C++ exceptions cross the C ABI boundary.
+- **Error Handling**: Functions return error codes or use `pdb_last_error()`. No C++ exceptions cross the C ABI boundary.
 - **ABI Invariance**: Existing function signatures and return types are strictly preserved across MINOR and PATCH releases within a MAJOR version.
 - **Additions**: New functions may be added in MINOR versions without altering or invalidating existing symbols.
 - **Struct Versioning**: Publicly extensible structs (such as configuration options) begin with a `uint32_t struct_size` field to preserve forward and backward compatibility when new fields are appended.

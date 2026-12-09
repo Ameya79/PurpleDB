@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Crash-recovery fault-injection test suite and decoder fuzz testing targets for WAL logs, SSTable blocks, and vector segments.
 - Reproducible benchmarking suite (`bench/benchmark_real_dataset.py`, `bench/bench_compare.py`, `bench/bench_embed.py`) and empirical documentation in `docs/BENCHMARKS.md`.
 - Automated CI benchmark smoke test workflow in `.github/workflows/ci.yml`.
-- Cross-platform packaging support via `cibuildwheel` targeting CPython 3.9–3.12 across Linux (`manylinux_x86_64`), macOS (`x86_64`, `arm64`), and Windows (`AMD64`).
-- GitHub Actions release workflow publishing wheels and source distributions to TestPyPI.
+- Cross-platform packaging support via `cibuildwheel` targeting CPython 3.9–3.14 across Linux (`manylinux_x86_64`), macOS (`x86_64`, `arm64`), and Windows (`AMD64`).
+- GitHub Actions release workflow publishing wheels and source distributions to TestPyPI, PyPI, and npm.
 - Formal Semantic Versioning and API Stability Policy (`docs/VERSION_POLICY.md`).
 
 ### Changed

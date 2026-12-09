@@ -74,7 +74,13 @@ class OnnxClipEmbedder(Embedder):
                     f"For unit testing without weights, open with embedder='mock'."
                 )
 
-        from fastembed import ImageEmbedding, TextEmbedding
+        try:
+            from fastembed import ImageEmbedding, TextEmbedding
+        except ImportError as exc:
+            raise RuntimeError(
+                'ONNX CLIP support requires the optional clip dependencies. '
+                'Install with: pip install "purpledb[clip]"'
+            ) from exc
 
         has_hf_snapshot = (
             (Path(self._cache_dir) / "models--Qdrant--clip-ViT-B-32-vision").exists()

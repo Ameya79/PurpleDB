@@ -8,7 +8,7 @@ This document details the operational constraints, resource bounds, and architec
 
 ### 1.1 Single-Process Embedded Architecture
 - **Constraint**: Like SQLite, DuckDB, and RocksDB, PurpleDB is an **embedded** database engine designed to run inside the host application's address space.
-- **Directory Lock Protection**: Single-process exclusivity is strictly enforced via an OS-level directory lock file (`LOCK`). If a second process attempts to open the same database directory concurrently, initialization fails fast with an immediate `IOError` ("Database directory is locked by another process (LOCK)"), preventing catalog corruption and WAL collisions.
+- **Directory Lock Protection**: Single-process exclusivity is strictly enforced via an OS-level directory lock file (`LOCK`). If a second process attempts to open the same database directory concurrently, initialization fails fast with an immediate `RuntimeError` / `IOError` ("Database directory is locked by another process (LOCK)"), preventing catalog corruption and WAL collisions.
 - **Multi-Process Deployment Pattern**: For multi-process architectures (e.g. distributed web clusters or Gunicorn workers), run PurpleDB within a dedicated single-process microservice (such as the provided [FastAPI example](../examples/fastapi_app.py)) that exposes REST/gRPC endpoints to other processes.
 
 ### 1.2 Thread Concurrency Model
