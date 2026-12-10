@@ -1,10 +1,14 @@
 name: PurpleDB CI
 
 on:
+  workflow_call:
   push:
-    branches: [ "**" ]
+    branches: [ main ]
   pull_request:
     branches: [ "**" ]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -47,11 +51,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Ninja
-        uses: ashutoshvarma/setup-ninja@master
-        with:
-          version: 1.11.1
-
       - name: Set up MSVC (Windows only)
         if: matrix.compiler == 'msvc'
         uses: ilammy/msvc-dev-cmd@v1
@@ -85,10 +84,51 @@ jobs:
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pybind11 setuptools wheel pytest
+          python -m pip install pybind11 setuptools wheel pytest psutil numpy pillow
 
       - name: Install PurpleDB
-        run: pip install -v .
+        run: pip install -v ".[clip]"
+
+      - name: Download CLIP models
+        run: python -m purpledb.download_models
+
+      - name: Test packed npm client
+        run: |
+          npm pack ./bindings/node
+          npm_tmp="${RUNNER_TEMP:-/tmp}/npm-test"
+          npm install --prefix "$npm_tmp" --no-save --ignore-scripts ./purpledb-*.tgz
+          NODE_PATH="$npm_tmp/node_modules" node --test tests/node/client.test.cjs
+          rm -rf "$npm_tmp" ./purpledb-*.tgz
 
       - name: Run Python Unit Tests
         run: pytest -v tests/python
+
+      - name: Run Hygiene & Packaging Contract Tests
+        run: pytest -v tests/e2e/tier1_hygiene
+
+  benchmark-smoke:
+    name: Benchmark CI Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pybind11 setuptools wheel pytest psutil numpy pillow
+          pip install -v ".[clip]"
+
+      - name: Run Retrieval Benchmark Smoke Test
+        run: python bench/benchmark_real_dataset.py --smoke
+
+      - name: Download CLIP models
+        run: python -m purpledb.download_models
+
+      - name: Run Embedder Throughput Smoke Test
+        run: python bench/bench_embed.py --quick --device cpu

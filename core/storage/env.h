@@ -55,6 +55,13 @@ class WritableFile {
 };
 
 /**
+ * @brief FileLock represents an acquired lock on a database file.
+ */
+struct FileLock {
+  virtual ~FileLock() = default;
+};
+
+/**
  * @brief Env abstracts the operating system environment (filesystem, clocks, etc.).
  *
  * CONCEPT FOR LEARNERS:
@@ -88,6 +95,8 @@ class Env {
   virtual Status DeleteDir(const std::string& dirname) = 0;
   virtual Status GetFileSize(const std::string& fname, uint64_t* size) = 0;
   virtual Status RenameFile(const std::string& src, const std::string& target) = 0;
+  virtual Status LockFile(const std::string& fname, FileLock** lock) = 0;
+  virtual Status UnlockFile(FileLock* lock) = 0;
 };
 
 }  // namespace purpledb

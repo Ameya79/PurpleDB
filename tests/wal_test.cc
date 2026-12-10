@@ -2,7 +2,7 @@
 #include "core/storage/wal_reader.h"
 #include "core/storage/wal_writer.h"
 #include "core/storage/env.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 #include <vector>
@@ -39,6 +39,7 @@ TEST(WalTest, EmptyLog) {
   ASSERT_FALSE(reader.ReadRecord(&record, &scratch));
   ASSERT_EQ(reporter.dropped_bytes_, 0u);
 
+  sf.reset();
   env->DeleteFile(fname);
 }
 
@@ -239,6 +240,7 @@ TEST(WalTest, TailTruncationRecoversConsistentPrefix) {
       count++;
     }
 
+    sf.reset();
     env->DeleteFile(trunc_fname);
   }
 

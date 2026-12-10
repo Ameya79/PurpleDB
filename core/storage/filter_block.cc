@@ -76,6 +76,7 @@ FilterBlockReader::FilterBlockReader(const FilterPolicy* policy,
   if (n < 5) return;  // 1 byte base_lg + 4 byte array_offset
 
   base_lg_ = static_cast<uint8_t>(contents.data()[n - 1]);
+  if (base_lg_ > 30) return;
   uint32_t last_word = DecodeFixed32(contents.data() + n - 5);
   if (last_word > n - 5) return;
 

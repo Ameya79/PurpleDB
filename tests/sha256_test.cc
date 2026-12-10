@@ -1,6 +1,6 @@
 #include "core/util/sha256.h"
 #include "core/storage/env.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 namespace purpledb {
 namespace test {

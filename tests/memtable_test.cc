@@ -1,5 +1,5 @@
 #include "core/storage/memtable.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 

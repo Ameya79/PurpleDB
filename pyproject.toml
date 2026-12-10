@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel", "pybind11>=2.10.0"]
+requires = ["setuptools>=77", "cmake>=3.18", "wheel", "pybind11>=3.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "purpledb"
 version = "1.0.0"
 description = "Embedded multimodal database for semantic video and image search"
-readme = "README.md"
-requires-python = ">=3.8"
-license = "MIT"
+dynamic = ["readme"]
+requires-python = ">=3.9"
+dependencies = ["numpy", "Pillow"]
+license = "Apache-2.0"
 authors = [
     { name = "PurpleDB Contributors" }
 ]
@@ -16,7 +17,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -28,7 +28,26 @@ classifiers = [
     "Topic :: Multimedia :: Video",
 ]
 
+[project.optional-dependencies]
+clip = ["fastembed"]
+
 [project.urls]
 Homepage = "https://github.com/Ameya79/PurpleDB"
 Repository = "https://github.com/Ameya79/PurpleDB.git"
 Issues = "https://github.com/Ameya79/PurpleDB/issues"
+Changelog = "https://github.com/Ameya79/PurpleDB/blob/main/CHANGELOG.md"
+
+[tool.cibuildwheel]
+build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*"
+skip = "*-musllinux_* pp* *_i686"
+test-command = "python -m pytest -o pythonpath= {package}/tests/python --ignore={package}/tests/python/test_real_embeddings.py"
+test-requires = ["pytest", "psutil"]
+
+[tool.cibuildwheel.linux]
+archs = ["x86_64"]
+
+[tool.cibuildwheel.macos]
+archs = ["native"] # Native x86_64 and arm64 macOS runners
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]

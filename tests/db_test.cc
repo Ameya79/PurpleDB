@@ -1,6 +1,7 @@
 #include "purpledb/db.h"
 #include "core/storage/db_impl.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 

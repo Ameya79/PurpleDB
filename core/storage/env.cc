@@ -20,10 +20,23 @@
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
 namespace purpledb {
+
+#if defined(_WIN32)
+struct WindowsFileLock : public FileLock {
+  HANDLE handle{INVALID_HANDLE_VALUE};
+  std::string filename;
+};
+#else
+struct PosixFileLock : public FileLock {
+  int fd{-1};
+  std::string filename;
+};
+#endif
 
 namespace {
 
@@ -392,6 +405,64 @@ class PosixEnv : public Env {
     if (ec) {
       return Status::IOError(src, ec.message());
     }
+    return Status::OK();
+#endif
+  }
+
+  Status LockFile(const std::string& fname, FileLock** lock) override {
+    *lock = nullptr;
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileA(
+        fname.c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        0,  // Exclusive access: no sharing with other handles or processes
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+      DWORD err = ::GetLastError();
+      return Status::IOError(fname, "Database directory is locked by another process (sharing violation, error " + std::to_string(err) + ")");
+    }
+    auto* wlock = new WindowsFileLock;
+    wlock->handle = handle;
+    wlock->filename = fname;
+    *lock = wlock;
+    return Status::OK();
+#else
+    int fd = ::open(fname.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) {
+      return Status::IOError(fname, "cannot open lock file: " + std::string(strerror(errno)));
+    }
+    if (::flock(fd, LOCK_EX | LOCK_NB) < 0) {
+      ::close(fd);
+      return Status::IOError(fname, "Database directory is locked by another process (flock error: " + std::string(strerror(errno)) + ")");
+    }
+    auto* plock = new PosixFileLock;
+    plock->fd = fd;
+    plock->filename = fname;
+    *lock = plock;
+    return Status::OK();
+#endif
+  }
+
+  Status UnlockFile(FileLock* lock) override {
+    if (!lock) return Status::InvalidArgument("lock cannot be nullptr");
+#if defined(_WIN32)
+    auto* wlock = static_cast<WindowsFileLock*>(lock);
+    if (wlock->handle != INVALID_HANDLE_VALUE) {
+      ::CloseHandle(wlock->handle);
+      wlock->handle = INVALID_HANDLE_VALUE;
+    }
+    delete wlock;
+    return Status::OK();
+#else
+    auto* plock = static_cast<PosixFileLock*>(lock);
+    if (plock->fd >= 0) {
+      ::close(plock->fd);
+      plock->fd = -1;
+    }
+    delete plock;
     return Status::OK();
 #endif
   }

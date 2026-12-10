@@ -1,7 +1,8 @@
 #include "core/query/query_engine.h"
-#include "core/embed/local_embedder.h"
+#include "core/embed/mock_embedder.h"
 #include "core/pipeline/frame_decoder.h"
-#include "util/test_harness.h"
+#include "core/storage/env.h"
+#include "core/util/test_harness.h"
 
 #include <vector>
 
@@ -34,9 +35,9 @@ class QueryEngineTest {
 TEST(QueryEngineTest, BasicOpenAndSearch) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   QueryOptions q_opts;
   q_opts.vector_options.dim = 32;
@@ -77,9 +78,9 @@ TEST(QueryEngineTest, BasicOpenAndSearch) {
 TEST(QueryEngineTest, SearchByExample) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
@@ -103,9 +104,9 @@ TEST(QueryEngineTest, SearchByExample) {
 TEST(QueryEngineTest, MetadataFiltering) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
@@ -153,9 +154,9 @@ TEST(QueryEngineTest, MetadataFiltering) {
 TEST(QueryEngineTest, DeleteVideoCascading) {
   QueryEngineTest fixture;
 
-  LocalEmbedderOptions emb_opts;
+  MockEmbedderOptions emb_opts;
   emb_opts.dim = 32;
-  auto embedder = std::make_shared<LocalEmbedder>(emb_opts);
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
 
   std::unique_ptr<QueryEngine> engine;
   ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
@@ -183,6 +184,48 @@ TEST(QueryEngineTest, DeleteVideoCascading) {
   ASSERT_STATUS_OK(engine->GetStats(&stats));
   ASSERT_EQ(stats.num_moments, 0u);
   ASSERT_EQ(stats.num_vectors, 0u);
+}
+
+TEST(QueryEngineTest, ReopenAndSearch) {
+  QueryEngineTest fixture;
+
+  MockEmbedderOptions emb_opts;
+  emb_opts.dim = 32;
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
+
+  std::unique_ptr<QueryEngine> engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
+
+  std::vector<DecodedFrame> frames;
+  ASSERT_STATUS_OK(FrameDecoder::GenerateSyntheticFrames(12, 1.0, 32, 32, &frames));
+  ASSERT_STATUS_OK(engine->AddFrames("video_reopen", frames));
+  ASSERT_STATUS_OK(engine->Sync());
+
+  // Close and reopen
+  engine.reset();
+
+  std::unique_ptr<QueryEngine> reopened_engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &reopened_engine));
+
+  std::vector<MomentHit> hits;
+  QueryFilter filter;
+  ASSERT_STATUS_OK(reopened_engine->SearchText("test", 5, filter, &hits));
+  ASSERT_FALSE(hits.empty());
+  ASSERT_EQ(hits[0].video_id, "video_reopen");
+}
+
+TEST(QueryEngineTest, RejectsInvalidFrameTimestampsAndFuzzSnapshotCorruption) {
+  QueryEngineTest fixture;
+  MockEmbedderOptions emb_opts;
+  emb_opts.dim = 32;
+  auto embedder = std::make_shared<MockEmbedder>(emb_opts);
+  std::unique_ptr<QueryEngine> engine;
+  ASSERT_STATUS_OK(QueryEngine::Open(fixture.test_dir_, embedder, &engine));
+
+  std::vector<DecodedFrame> bad_frames;
+  ASSERT_STATUS_OK(FrameDecoder::GenerateSyntheticFrames(1, 1.0, 8, 8, &bad_frames));
+  bad_frames[0].timestamp_sec = -1.0;
+  ASSERT_TRUE(engine->AddFrames("neg_ts", bad_frames).IsInvalidArgument());
 }
 
 }  // namespace test

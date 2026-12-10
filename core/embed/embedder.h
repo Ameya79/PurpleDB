@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,9 +27,10 @@ class ImageRef {
  public:
   ImageRef() : width_(0), height_(0), channels_(0), is_file_(false) {}
 
-  static ImageRef FromFile(const std::string& file_path) {
+  static ImageRef FromFile(const std::string& file_path, std::shared_ptr<void> owner = {}) {
     ImageRef ref;
     ref.file_path_ = file_path;
+    ref.file_owner_ = std::move(owner);
     ref.is_file_ = true;
     return ref;
   }
@@ -38,7 +42,10 @@ class ImageRef {
     ref.channels_ = channels;
     ref.is_file_ = false;
     if (data && width > 0 && height > 0 && channels > 0) {
-      size_t size = static_cast<size_t>(width * height * channels);
+      if (width > std::numeric_limits<int>::max() / channels / height) {
+        throw std::invalid_argument("RGB frame dimensions are too large");
+      }
+      size_t size = static_cast<size_t>(width) * height * channels;
       ref.data_.assign(data, data + size);
     }
     return ref;
@@ -63,6 +70,7 @@ class ImageRef {
   int channels() const { return channels_; }
 
  private:
+  std::shared_ptr<void> file_owner_;
   std::string file_path_;
   std::vector<uint8_t> data_;
   int width_{0};

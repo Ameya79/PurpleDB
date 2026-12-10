@@ -1,5 +1,5 @@
 #include "core/storage/env.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 #include <vector>

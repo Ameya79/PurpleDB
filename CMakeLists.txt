@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)
 project(PurpleDB VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -54,6 +54,7 @@ set(PURPLEDB_CORE_SOURCES
   core/storage/cache.cc
   core/storage/compaction.cc
   core/storage/crc32c.cc
+  core/storage/db.cc
   core/storage/db_impl.cc
   core/storage/db_iter.cc
   core/storage/env.cc
@@ -76,7 +77,7 @@ set(PURPLEDB_CORE_SOURCES
   core/vector/vector_index.cc
   core/vector/hnsw.cc
   core/embed/api_adapter.cc
-  core/embed/local_embedder.cc
+  core/embed/mock_embedder.cc
   core/pipeline/frame_decoder.cc
   core/pipeline/ingest_job.cc
   core/pipeline/moment_detector.cc
@@ -102,7 +103,7 @@ set(PURPLEDB_CORE_HEADERS
   core/include/purpledb/write_batch.h
   core/embed/api_adapter.h
   core/embed/embedder.h
-  core/embed/local_embedder.h
+  core/embed/mock_embedder.h
   core/pipeline/frame_decoder.h
   core/pipeline/ingest_job.h
   core/pipeline/moment_detector.h
@@ -146,13 +147,14 @@ set(PURPLEDB_CORE_HEADERS
 add_library(purpledb_core STATIC ${PURPLEDB_CORE_SOURCES} ${PURPLEDB_CORE_HEADERS})
 
 target_include_directories(purpledb_core PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
   $<INSTALL_INTERFACE:include>
 )
 
+option(PURPLEDB_BUILD_TOOLS "Build tests and benchmarks" ON)
+if(PURPLEDB_BUILD_TOOLS)
 # Tests
 enable_testing()
 
@@ -195,6 +197,8 @@ set(PURPLEDB_TEST_SOURCES
   tests/m7_acceptance_test.cc
   tests/query_engine_test.cc
   tests/c_abi_test.cc
+  tests/lock_test.cc
+  tests/decoder_fuzz_test.cc
   tests/m8_acceptance_test.cc
   tests/m9_acceptance_test.cc
 )
@@ -202,10 +206,8 @@ set(PURPLEDB_TEST_SOURCES
 add_executable(purpledb_tests ${PURPLEDB_TEST_SOURCES})
 target_link_libraries(purpledb_tests PRIVATE purpledb_core Threads::Threads)
 target_include_directories(purpledb_tests PRIVATE
-  include
   core/include
   core
-  .
 )
 
 add_test(NAME purpledb_tests COMMAND purpledb_tests)
@@ -225,10 +227,12 @@ target_include_directories(vec_bench PRIVATE
   core
 )
 
+endif()
+
 # Python Bindings (Milestone M9)
 option(BUILD_PYTHON "Build Python bindings via pybind11" OFF)
 if(BUILD_PYTHON)
-  find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
+  find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
   execute_process(
     COMMAND "${Python3_EXECUTABLE}" -m pybind11 --cmakedir
     OUTPUT_VARIABLE pybind11_DIR
@@ -242,9 +246,9 @@ if(BUILD_PYTHON)
 
   pybind11_add_module(_purpledb bindings/python/purpledb_py.cc)
   target_link_libraries(_purpledb PRIVATE purpledb_core Threads::Threads)
-  target_include_directories(_purpledb PRIVATE include core/include core .)
+  target_include_directories(_purpledb PRIVATE core/include core .)
   if(WIN32 AND MINGW)
-    target_link_options(_purpledb PRIVATE -static-libgcc -static-libstdc++)
+    target_link_options(_purpledb PRIVATE -static)
   endif()
 endif()
 

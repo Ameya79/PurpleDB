@@ -1,6 +1,7 @@
 #include "core/vector/vector_index.h"
 
 #include <algorithm>
+#include <cmath>
 #include <queue>
 #include "core/util/coding.h"
 #include "purpledb/write_batch.h"
@@ -13,7 +14,11 @@ static const char kPrefixSystem = 's';
 
 VectorIndex::VectorIndex(const VectorOptions& options, const std::string& db_path,
                          std::unique_ptr<DB> db)
-    : options_(options), db_path_(db_path), db_(std::move(db)) {}
+    : options_(options), db_path_(db_path), db_(std::move(db)) {
+  if (!options_.kv_options.env) {
+    options_.kv_options.env = Env::Default();
+  }
+}
 
 VectorIndex::~VectorIndex() {
   if (segment_writer_) {
@@ -26,6 +31,7 @@ VectorIndex::~VectorIndex() {
 
 Status VectorIndex::Open(const VectorOptions& options, const std::string& db_path,
                          std::unique_ptr<VectorIndex>* out) {
+  if (!options.dim || !options.chunk_size) return Status::InvalidArgument("Invalid vector dimensions or chunk size");
   std::unique_ptr<DB> db;
   Status s = DB::Open(options.kv_options, db_path, &db);
   if (!s.ok()) {
@@ -60,6 +66,7 @@ Status VectorIndex::Recover() {
     auto stored_dtype = static_cast<VectorDataType>(*reinterpret_cast<const uint8_t*>(p)); p += 1;
     auto stored_metric = static_cast<MetricType>(*reinterpret_cast<const uint8_t*>(p)); p += 1;
     uint32_t model_len = DecodeFixed32(p); p += 4;
+    if (model_len != stored_lock.size() - 10) return Status::Corruption("Invalid model lock length");
     std::string stored_model_id(p, model_len);
 
     if (stored_dim != options_.dim || stored_dtype != options_.dtype ||
@@ -87,10 +94,11 @@ Status VectorIndex::Recover() {
 
   std::string next_vid_str;
   s = db_->Get(Slice(next_vid_key), &next_vid_str);
-  if (s.ok() && next_vid_str.size() == 8) {
+  if (s.ok()) {
+    if (next_vid_str.size() != 8) return Status::Corruption("Invalid vector count");
     next_vector_id_ = DecodeFixed64(next_vid_str.data());
-  } else {
-    next_vector_id_ = 0;
+  } else if (!s.IsNotFound()) {
+    return s;
   }
 
   // 3. Recover DeleteBitmap
@@ -101,19 +109,32 @@ Status VectorIndex::Recover() {
   std::string bm_str;
   s = db_->Get(Slice(bm_key), &bm_str);
   if (s.ok()) {
-    delete_bitmap_.Deserialize(Slice(bm_str));
-  } else {
-    delete_bitmap_.Reset();
+    s = delete_bitmap_.Deserialize(Slice(bm_str));
+    if (!s.ok()) return s;
+  } else if (!s.IsNotFound()) {
+    return s;
   }
-  delete_bitmap_.SetTotalCount(next_vector_id_);
 
   // 4. Load vector segment file
   std::string segment_path = db_path_ + "/000001.vec";
-  Env* env = options_.kv_options.env;
-  if (env->FileExists(segment_path)) {
+  Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
+  bool existing_segment = env->FileExists(segment_path);
+  bool resume = false;
+  VectorSegmentHeader header;
+  uint64_t original_bytes = 0;
+  if (existing_segment) {
+    s = env->GetFileSize(segment_path, &original_bytes);
+    if (!s.ok()) return s;
+  }
+  if (existing_segment && (next_vector_id_ || original_bytes >= VectorSegmentHeader::kHeaderSize)) {
     std::unique_ptr<VectorSegmentReader> reader;
     s = VectorSegmentReader::Open(env, segment_path, &reader);
     if (!s.ok()) return s;
+    header = reader->header();
+    if (header.dim != options_.dim || header.dtype != options_.dtype || header.metric != options_.metric) {
+      return Status::Corruption("Vector segment format differs from database model");
+    }
+    resume = reader->ValidBytes() == original_bytes && reader->VectorCount() == next_vector_id_;
     s = reader->ReadAllVectors(&flat_vectors_);
     if (!s.ok()) return s;
   }
@@ -122,21 +143,39 @@ Status VectorIndex::Recover() {
   if (next_vector_id_ > recovered_vec_count) {
     // A crash or torn write occurred: truncate next_vector_id_ to match durable vectors
     next_vector_id_ = recovered_vec_count;
+  } else if (recovered_vec_count > next_vector_id_) {
+    // Uncommitted vectors were appended to .vec before crash: truncate flat_vectors_
+    // to match the committed LSM next_vector_id_
+    flat_vectors_.resize(next_vector_id_ * options_.dim);
+    recovered_vec_count = next_vector_id_;
   }
 
-  // Re-open active segment writer in append mode or create
-  s = VectorSegmentWriter::Create(env, segment_path, options_.dim,
-                                  options_.dtype, options_.metric,
-                                  options_.chunk_size, options_.model_id,
-                                  &segment_writer_);
+  if (resume) {
+    s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
+  } else {
+    // Keep the original segment until its recovered prefix is durable.
+    const std::string destination = segment_path + ".recovering";
+    s = VectorSegmentWriter::Create(env, destination, options_.dim, options_.dtype, options_.metric,
+                                    options_.chunk_size, options_.model_id, &segment_writer_);
+    if (!s.ok()) return s;
+    for (size_t i = 0; i < recovered_vec_count; ++i) {
+      s = segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
+      if (!s.ok()) return s;
+    }
+    s = segment_writer_->Sync();
+    if (!s.ok()) return s;
+    header = segment_writer_->header();
+    s = segment_writer_->Close();
+    if (!s.ok()) return s;
+    segment_writer_.reset();
+    s = env->RenameFile(destination, segment_path);
+    if (!s.ok()) return s;
+    s = VectorSegmentWriter::Resume(env, segment_path, header, recovered_vec_count, &segment_writer_);
+  }
   if (!s.ok()) return s;
 
-  // Re-populate existing vectors into the writer buffer so future appends align
-  for (size_t i = 0; i < recovered_vec_count; ++i) {
-    segment_writer_->Append(flat_vectors_.data() + i * options_.dim, options_.dim);
-  }
-  segment_writer_->Flush();
-
+  delete_bitmap_.SetTotalCount(next_vector_id_);
+  WriteBatch stale_keys;
   // 5. Rebuild key_to_id_ and id_to_key_ from LSM tree
   std::unique_ptr<Iterator> it = db_->NewIterator(ReadOptions());
   std::string moment_prefix;
@@ -154,9 +193,22 @@ Status VectorIndex::Recover() {
         key_to_id_[user_key] = vid;
         id_to_key_[vid] = user_key;
       } else if (vid >= recovered_vec_count) {
-        delete_bitmap_.MarkDeleted(vid);
+        stale_keys.Delete(k);
+        stale_keys.Delete(Slice(std::string(1, kPrefixVectorMap) + v.ToString()));
+        stale_keys.Delete(Slice("info:" + user_key));
       }
     }
+  }
+
+  if (!it->status().ok()) return it->status();
+  it.reset();
+  if (stale_keys.Count()) {
+    std::string count;
+    PutFixed64(&count, next_vector_id_);
+    stale_keys.Put(Slice(next_vid_key), Slice(count));
+    stale_keys.Put(Slice(bm_key), Slice(delete_bitmap_.Serialize()));
+    s = db_->Write(WriteOptions(), &stale_keys);
+    if (!s.ok()) return s;
   }
 
   // 6. Initialize or restore HNSW graph index
@@ -174,17 +226,31 @@ Status VectorIndex::Recover() {
     std::string snapshot_path = db_path_ + "/index.hnsw";
     if (env->FileExists(snapshot_path)) {
       Status snap_s = hnsw_->LoadSnapshot(env, snapshot_path);
-      if (snap_s.ok()) {
+      uint64_t snap_vecs = snap_s.ok() ? hnsw_->SnapshotVectorCount() : 0;
+      const bool legacy_clean =
+          snap_s.ok() && snap_vecs == 0 && delete_bitmap_.DeletedCount() == 0 &&
+          hnsw_->NodeCount() <= recovered_vec_count &&
+          hnsw_->UpperNodeBound() <= recovered_vec_count;
+      if (legacy_clean) {
+        snap_vecs = hnsw_->NodeCount();
+      }
+      const bool snapshot_valid =
+          snap_s.ok() && (snap_vecs > 0 || legacy_clean) &&
+          snap_vecs <= recovered_vec_count &&
+          hnsw_->UpperNodeBound() <= recovered_vec_count;
+      if (snapshot_valid) {
         hnsw_->SetVectors(flat_vectors_);
-        uint64_t snap_nodes = hnsw_->NodeCount();
-        if (snap_nodes < recovered_vec_count) {
-          // Replay tail inserts from recovered_vec_count
-          std::vector<float> tail(flat_vectors_.begin() + snap_nodes * options_.dim,
+        if (snap_vecs < recovered_vec_count) {
+          // Replay only tail vectors added after the snapshot high-water mark
+          std::vector<float> tail(flat_vectors_.begin() + snap_vecs * options_.dim,
                                   flat_vectors_.end());
-          hnsw_->ReplayTail(snap_nodes, tail, options_.dim);
+          s = hnsw_->ReplayTail(snap_vecs, tail, options_.dim);
+          if (!s.ok()) {
+            hnsw_->Rebuild(delete_bitmap_, flat_vectors_, options_.dim);
+          }
         }
       } else {
-        // Corrupt snapshot: rebuild cleanly from flat vectors
+        // Corrupt snapshot, post-delete mismatch, or snapshot ahead of durable segments: rebuild cleanly
         hnsw_->Rebuild(delete_bitmap_, flat_vectors_, options_.dim);
       }
     } else {
@@ -199,6 +265,14 @@ Status VectorIndex::Recover() {
 Status VectorIndex::Put(const std::string& key, const float* vector, size_t dim) {
   if (dim != options_.dim) {
     return Status::InvalidArgument("Vector dimension mismatch");
+  }
+  if (!vector) {
+    return Status::InvalidArgument("Vector pointer cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(vector[i])) {
+      return Status::InvalidArgument("Vector contains non-finite values");
+    }
   }
 
   // Check if overwriting an existing key
@@ -331,13 +405,23 @@ Status VectorIndex::Search(const float* query_vector, size_t dim, size_t k,
     results->clear();
     return Status::OK();
   }
+  if (!query_vector) {
+    return Status::InvalidArgument("Query vector cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(query_vector[i])) {
+      return Status::InvalidArgument("Query vector contains non-finite values");
+    }
+  }
 
   // Fast path: use HNSW approximate search if available
+  const size_t active_count = static_cast<size_t>(Count());
+  const size_t expected_hits = std::min(k, active_count);
   if (hnsw_ && hnsw_->NodeCount() >= k) {
     std::vector<HNSWSearchResult> hnsw_res;
     Status hs = hnsw_->Search(query_vector, dim, k, options_.hnsw_efSearch,
                               &delete_bitmap_, &hnsw_res);
-    if (hs.ok() && !hnsw_res.empty()) {
+    if (hs.ok() && hnsw_res.size() >= expected_hits && !hnsw_res.empty()) {
       results->clear();
       results->reserve(hnsw_res.size());
       for (const auto& r : hnsw_res) {
@@ -346,7 +430,9 @@ Status VectorIndex::Search(const float* query_vector, size_t dim, size_t k,
           results->push_back({kit->second, r.node_id, r.score});
         }
       }
-      return Status::OK();
+      if (results->size() >= expected_hits) {
+        return Status::OK();
+      }
     }
   }
 
@@ -362,6 +448,14 @@ Status VectorIndex::SearchExact(const float* query_vector, size_t dim, size_t k,
   if (k == 0) {
     results->clear();
     return Status::OK();
+  }
+  if (!query_vector) {
+    return Status::InvalidArgument("Query vector cannot be null");
+  }
+  for (size_t i = 0; i < dim; ++i) {
+    if (!std::isfinite(query_vector[i])) {
+      return Status::InvalidArgument("Query vector contains non-finite values");
+    }
   }
 
   // Min-heap to maintain Top-K results
@@ -452,9 +546,14 @@ Status VectorIndex::RebuildIndex() {
 }
 
 Status VectorIndex::SaveHNSWSnapshot() {
-  if (hnsw_ && hnsw_->NodeCount() > 0) {
-    std::string snapshot_path = db_path_ + "/index.hnsw";
-    return hnsw_->SaveSnapshot(options_.kv_options.env, snapshot_path);
+  if (!hnsw_) return Status::OK();
+  std::string snapshot_path = db_path_ + "/index.hnsw";
+  Env* env = options_.kv_options.env ? options_.kv_options.env : Env::Default();
+  if (hnsw_->NodeCount() > 0) {
+    return hnsw_->SaveSnapshot(env, snapshot_path);
+  }
+  if (env->FileExists(snapshot_path)) {
+    return env->DeleteFile(snapshot_path);
   }
   return Status::OK();
 }
@@ -464,10 +563,7 @@ Status VectorIndex::Flush() {
     Status s = segment_writer_->Flush();
     if (!s.ok()) return s;
   }
-  if (hnsw_) {
-    SaveHNSWSnapshot();
-  }
-  return Status::OK();
+  return SaveHNSWSnapshot();
 }
 
 Status VectorIndex::Sync() {
@@ -475,10 +571,12 @@ Status VectorIndex::Sync() {
     Status s = segment_writer_->Sync();
     if (!s.ok()) return s;
   }
-  if (hnsw_) {
-    SaveHNSWSnapshot();
-  }
-  return Status::OK();
+  WriteBatch barrier;
+  WriteOptions write_options;
+  write_options.sync = true;
+  Status s = db_->Write(write_options, &barrier);
+  if (!s.ok()) return s;
+  return SaveHNSWSnapshot();
 }
 
 }  // namespace purpledb

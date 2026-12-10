@@ -92,8 +92,10 @@ class HNSW {
   // Rebuild graph from scratch omitting deleted nodes to vacuum space
   Status Rebuild(const DeleteBitmap& tombstones, const std::vector<float>& vectors, size_t dim);
 
-  // Number of indexed nodes
+  // Number of active indexed nodes
   uint64_t NodeCount() const { return num_nodes_; }
+  uint64_t SnapshotVectorCount() const { return snapshot_vector_count_; }
+  uint64_t UpperNodeBound() const { return static_cast<uint64_t>(nodes_.size()); }
   uint32_t MaxLevel() const { return max_level_; }
   uint64_t EntryPoint() const { return enter_node_; }
   const HNSWOptions& options() const { return options_; }
@@ -132,11 +134,17 @@ class HNSW {
                              size_t max_m,
                              std::vector<uint64_t>* selected) const;
 
+  bool IsNodeAccessible(uint64_t node_id) const {
+    return options_.dim > 0 && node_id < nodes_.size() &&
+           node_id < flat_vectors_.size() / options_.dim;
+  }
+
   HNSWOptions options_;
   double ml_{0.0};
   uint32_t max_level_{0};
   uint64_t enter_node_{0};
   uint64_t num_nodes_{0};
+  uint64_t snapshot_vector_count_{0};
   bool has_enter_node_{false};
 
   std::mt19937 rng_;

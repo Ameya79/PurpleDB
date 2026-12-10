@@ -10,6 +10,15 @@ namespace purpledb {
 
 namespace {
 
+bool ValidateBlockHandle(const BlockHandle& handle, uint64_t file_size) {
+  if (file_size < Footer::kEncodedLength) return false;
+  const uint64_t max_payload = file_size - Footer::kEncodedLength;
+  if (handle.size() > max_payload) return false;
+  if (max_payload - handle.size() < kBlockTrailerSize) return false;
+  if (handle.offset() > max_payload - handle.size() - kBlockTrailerSize) return false;
+  return true;
+}
+
 class TwoLevelIterator : public Iterator {
  public:
   TwoLevelIterator(const Table* table, std::shared_ptr<const Table> owned_table,
@@ -146,11 +155,12 @@ class TwoLevelIterator : public Iterator {
 
 }  // namespace
 
-Table::Table(std::unique_ptr<RandomAccessFile> file, Footer footer,
+Table::Table(std::unique_ptr<RandomAccessFile> file, uint64_t file_size, Footer footer,
              std::unique_ptr<Block> index_block,
              std::unique_ptr<char[]> filter_data,
              std::unique_ptr<FilterBlockReader> filter_reader)
     : file_(std::move(file)),
+      file_size_(file_size),
       footer_(footer),
       index_block_(std::move(index_block)),
       filter_data_(std::move(filter_data)),
@@ -176,19 +186,21 @@ Status Table::Open(std::unique_ptr<RandomAccessFile> file, uint64_t size,
   s = footer.DecodeFrom(&footer_slice);
   if (!s.ok()) return s;
 
+  if (!ValidateBlockHandle(footer.index_handle(), size)) {
+    return Status::Corruption("SSTable index handle out of bounds");
+  }
+
   // Read the index block
   std::unique_ptr<Block> index_block;
   size_t n = static_cast<size_t>(footer.index_handle().size());
-  char* buf = new char[n + kBlockTrailerSize];
+  std::unique_ptr<char[]> buf(new char[n + kBlockTrailerSize]);
   Slice contents;
   s = file->Read(footer.index_handle().offset(), n + kBlockTrailerSize,
-                 &contents, buf);
+                 &contents, buf.get());
   if (!s.ok()) {
-    delete[] buf;
     return s;
   }
   if (contents.size() != n + kBlockTrailerSize) {
-    delete[] buf;
     return Status::Corruption("truncated index block read");
   }
 
@@ -198,80 +210,74 @@ Status Table::Open(std::unique_ptr<RandomAccessFile> file, uint64_t size,
   uint32_t actual_crc = crc32c::Value(data, n);
   actual_crc = crc32c::Extend(actual_crc, data + n, 1);
   if (crc32c::Mask(actual_crc) != expected_crc) {
-    delete[] buf;
     return Status::Corruption("index block checksum mismatch");
   }
 
-  index_block = std::make_unique<Block>(buf, n, true);
+  index_block = std::make_unique<Block>(buf.release(), n, true);
 
   // Read metaindex block and filter block if filter_policy is present
   std::unique_ptr<char[]> filter_data;
   std::unique_ptr<FilterBlockReader> filter_reader;
-  if (filter_policy != nullptr && footer.metaindex_handle().size() > 0) {
+  if (filter_policy != nullptr && footer.metaindex_handle().size() > 0 &&
+      ValidateBlockHandle(footer.metaindex_handle(), size)) {
     size_t meta_n = static_cast<size_t>(footer.metaindex_handle().size());
-    char* meta_buf = new char[meta_n + kBlockTrailerSize];
+    std::unique_ptr<char[]> meta_buf(new char[meta_n + kBlockTrailerSize]);
     Slice meta_contents;
     s = file->Read(footer.metaindex_handle().offset(), meta_n + kBlockTrailerSize,
-                   &meta_contents, meta_buf);
+                   &meta_contents, meta_buf.get());
     if (s.ok() && meta_contents.size() == meta_n + kBlockTrailerSize) {
-      uint32_t meta_expected_crc = DecodeFixed32(meta_buf + meta_n + 1);
-      uint32_t meta_actual_crc = crc32c::Value(meta_buf, meta_n);
-      meta_actual_crc = crc32c::Extend(meta_actual_crc, meta_buf + meta_n, 1);
+      uint32_t meta_expected_crc = DecodeFixed32(meta_buf.get() + meta_n + 1);
+      uint32_t meta_actual_crc = crc32c::Value(meta_buf.get(), meta_n);
+      meta_actual_crc = crc32c::Extend(meta_actual_crc, meta_buf.get() + meta_n, 1);
       if (crc32c::Mask(meta_actual_crc) == meta_expected_crc) {
-        Block meta_block(meta_buf, meta_n, true);
+        Block meta_block(meta_buf.release(), meta_n, true);
         auto meta_iter = meta_block.NewIterator();
         std::string filter_key = "filter." + std::string(filter_policy->Name());
         meta_iter->Seek(Slice(filter_key));
         if (meta_iter->Valid() && meta_iter->key() == Slice(filter_key)) {
           Slice handle_slice = meta_iter->value();
           BlockHandle filter_handle;
-          if (filter_handle.DecodeFrom(&handle_slice).ok()) {
+          if (filter_handle.DecodeFrom(&handle_slice).ok() &&
+              ValidateBlockHandle(filter_handle, size)) {
             size_t filter_len = static_cast<size_t>(filter_handle.size());
-            char* fbuf = new char[filter_len + kBlockTrailerSize];
+            std::unique_ptr<char[]> fbuf(new char[filter_len + kBlockTrailerSize]);
             Slice fcontents;
             s = file->Read(filter_handle.offset(), filter_len + kBlockTrailerSize,
-                           &fcontents, fbuf);
+                           &fcontents, fbuf.get());
             if (s.ok() && fcontents.size() == filter_len + kBlockTrailerSize) {
-              uint32_t f_expected_crc = DecodeFixed32(fbuf + filter_len + 1);
-              uint32_t f_actual_crc = crc32c::Value(fbuf, filter_len);
-              f_actual_crc = crc32c::Extend(f_actual_crc, fbuf + filter_len, 1);
+              uint32_t f_expected_crc = DecodeFixed32(fbuf.get() + filter_len + 1);
+              uint32_t f_actual_crc = crc32c::Value(fbuf.get(), filter_len);
+              f_actual_crc = crc32c::Extend(f_actual_crc, fbuf.get() + filter_len, 1);
               if (crc32c::Mask(f_actual_crc) == f_expected_crc) {
-                filter_data.reset(fbuf);
+                filter_data = std::move(fbuf);
                 filter_reader = std::make_unique<FilterBlockReader>(
-                    filter_policy, Slice(fbuf, filter_len));
-              } else {
-                delete[] fbuf;
+                    filter_policy, Slice(filter_data.get(), filter_len));
               }
-            } else {
-              delete[] fbuf;
             }
           }
         }
-      } else {
-        delete[] meta_buf;
       }
-    } else {
-      delete[] meta_buf;
     }
   }
 
-  table->reset(new Table(std::move(file), footer, std::move(index_block),
+  table->reset(new Table(std::move(file), size, footer, std::move(index_block),
                          std::move(filter_data), std::move(filter_reader)));
   return Status::OK();
 }
 
 Status Table::ReadBlock(const BlockHandle& handle, std::unique_ptr<Block>* result) const {
   result->reset();
+  if (!ValidateBlockHandle(handle, file_size_)) {
+    return Status::Corruption("data block handle out of bounds");
+  }
   size_t n = static_cast<size_t>(handle.size());
-  char* buf = new char[n + kBlockTrailerSize];
+  std::unique_ptr<char[]> buf(new char[n + kBlockTrailerSize]);
   Slice contents;
-  Status s = file_->Read(handle.offset(), n + kBlockTrailerSize, &contents, buf);
+  Status s = file_->Read(handle.offset(), n + kBlockTrailerSize, &contents, buf.get());
   if (!s.ok()) {
-    delete[] buf;
     return s;
   }
   if (contents.size() != n + kBlockTrailerSize) {
-    delete[] buf;
     return Status::Corruption("truncated data block read");
   }
 
@@ -281,11 +287,10 @@ Status Table::ReadBlock(const BlockHandle& handle, std::unique_ptr<Block>* resul
   uint32_t actual_crc = crc32c::Value(data, n);
   actual_crc = crc32c::Extend(actual_crc, data + n, 1);
   if (crc32c::Mask(actual_crc) != expected_crc) {
-    delete[] buf;
     return Status::Corruption("data block checksum mismatch");
   }
 
-  result->reset(new Block(buf, n, true));
+  result->reset(new Block(buf.release(), n, true));
   return Status::OK();
 }
 
@@ -304,6 +309,10 @@ bool Table::InternalGet(const Slice& key, const Block::Comparator* cmp,
                         std::string* val, Status* s, Cache* /*cache*/) const {
   auto index_iter = index_block_->NewIterator(cmp);
   index_iter->Seek(key);
+  if (!index_iter->status().ok()) {
+    *s = index_iter->status();
+    return true;
+  }
   if (!index_iter->Valid()) {
     return false;
   }
@@ -336,6 +345,10 @@ bool Table::InternalGet(const Slice& key, const Block::Comparator* cmp,
 
   auto data_iter = data_block->NewIterator(cmp);
   data_iter->Seek(key);
+  if (!data_iter->status().ok()) {
+    *s = data_iter->status();
+    return true;
+  }
   if (data_iter->Valid()) {
     Slice found_key = data_iter->key();
     bool match = false;

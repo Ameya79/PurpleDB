@@ -48,6 +48,10 @@ class VectorSegmentWriter {
                        const std::string& model_id = "",
                        std::unique_ptr<VectorSegmentWriter>* out = nullptr);
 
+  static Status Resume(Env* env, const std::string& filename,
+                       const VectorSegmentHeader& header, uint64_t count,
+                       std::unique_ptr<VectorSegmentWriter>* out);
+
   ~VectorSegmentWriter();
 
   // Append a vector to the active chunk. When chunk is full, flushed to disk with CRC.
@@ -105,6 +109,8 @@ class VectorSegmentReader {
   }
   uint64_t VectorCount() const { return vector_count_; }
 
+  uint64_t ValidBytes() const { return valid_bytes_; }
+
   // Read a single vector by 0-based index into float32 (auto-dequantizing if int8)
   Status ReadVector(uint64_t index, std::vector<float>* out) const;
 
@@ -119,6 +125,8 @@ class VectorSegmentReader {
   std::string filename_;
   VectorSegmentHeader header_;
   uint64_t vector_count_{0};
+
+  uint64_t valid_bytes_{VectorSegmentHeader::kHeaderSize};
 
   // In-memory cached contiguous vector store
   std::vector<float> cached_vectors_;

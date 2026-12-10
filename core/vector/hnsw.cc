@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <queue>
 #include "core/storage/crc32c.h"
 #include "core/util/coding.h"
@@ -34,6 +35,9 @@ float HNSW::ComputeDistance(const float* a, const float* b) const {
 }
 
 float HNSW::ComputeDistanceToNode(const float* vec, uint64_t node_id) const {
+  if (options_.dim == 0 || node_id >= flat_vectors_.size() / options_.dim) {
+    return std::numeric_limits<float>::max();
+  }
   const float* node_vec = flat_vectors_.data() + node_id * options_.dim;
   return ComputeDistance(vec, node_vec);
 }
@@ -50,12 +54,16 @@ void HNSW::SearchLayer(const float* query,
   std::priority_queue<DistNode, std::vector<DistNode>, std::less<DistNode>> nearest;
 
   for (uint64_t ep : enter_points) {
-    if (ep < nodes_.size()) {
+    if (IsNodeAccessible(ep)) {
       visited[ep] = true;
       float d = ComputeDistanceToNode(query, ep);
       candidates.push({d, ep});
       nearest.push({d, ep});
     }
+  }
+  if (nearest.empty()) {
+    out_candidates->clear();
+    return;
   }
 
   while (!candidates.empty()) {
@@ -73,7 +81,7 @@ void HNSW::SearchLayer(const float* query,
 
     const auto& nbrs = nodes_[curr.id].neighbors[level];
     for (uint64_t nbr : nbrs) {
-      if (nbr < visited.size() && !visited[nbr]) {
+      if (nbr < visited.size() && !visited[nbr] && IsNodeAccessible(nbr)) {
         visited[nbr] = true;
         furthest = nearest.top();
         float d = ComputeDistanceToNode(query, nbr);
@@ -115,23 +123,30 @@ void HNSW::SelectNeighborsSimple(const float* query,
 }
 
 Status HNSW::Insert(uint64_t node_id, const float* vector, size_t dim) {
-  if (dim != options_.dim) {
+  if (dim == 0 || dim != options_.dim) {
     return Status::InvalidArgument("Vector dimension mismatch");
+  }
+  if (!vector) {
+    return Status::InvalidArgument("Vector pointer cannot be null");
   }
 
   uint32_t l = GetRandomLevel();
+  if (l > 128) l = 128;
 
   if (node_id >= nodes_.size()) {
     nodes_.resize(node_id + 1);
   }
+  if (node_id + 1 > snapshot_vector_count_) {
+    snapshot_vector_count_ = node_id + 1;
+  }
 
   nodes_[node_id].id = node_id;
   nodes_[node_id].level = l;
-  nodes_[node_id].neighbors.resize(l + 1);
+  nodes_[node_id].neighbors.assign(l + 1, {});
 
   // Store vector in flat cache
   size_t expected_offset = node_id * options_.dim;
-  if (flat_vectors_.size() <= expected_offset) {
+  if (flat_vectors_.size() < expected_offset + options_.dim) {
     flat_vectors_.resize(expected_offset + options_.dim);
   }
   std::memcpy(flat_vectors_.data() + expected_offset, vector, options_.dim * sizeof(float));
@@ -155,6 +170,7 @@ Status HNSW::Insert(uint64_t node_id, const float* vector, size_t dim) {
       changed = false;
       if (curr_node < nodes_.size() && level < nodes_[curr_node].neighbors.size()) {
         for (uint64_t nbr : nodes_[curr_node].neighbors[level]) {
+          if (!IsNodeAccessible(nbr)) continue;
           float d = ComputeDistanceToNode(vector, nbr);
           if (d < curr_dist) {
             curr_dist = d;
@@ -186,16 +202,19 @@ Status HNSW::Insert(uint64_t node_id, const float* vector, size_t dim) {
         nbr_list.push_back(node_id);
 
         // Shrink neighbor list if it exceeds capacity
-        if (nbr_list.size() > max_m) {
+        if (nbr_list.size() > max_m && IsNodeAccessible(nbr)) {
           const float* nbr_vec = flat_vectors_.data() + nbr * options_.dim;
           std::vector<DistNode> to_sort;
           to_sort.reserve(nbr_list.size());
           for (uint64_t cand_id : nbr_list) {
-            to_sort.push_back({ComputeDistanceToNode(nbr_vec, cand_id), cand_id});
+            if (IsNodeAccessible(cand_id)) {
+              to_sort.push_back({ComputeDistanceToNode(nbr_vec, cand_id), cand_id});
+            }
           }
           std::sort(to_sort.begin(), to_sort.end());
           nbr_list.clear();
-          for (size_t s = 0; s < max_m; ++s) {
+          const size_t keep = std::min(max_m, to_sort.size());
+          for (size_t s = 0; s < keep; ++s) {
             nbr_list.push_back(to_sort[s].id);
           }
         }
@@ -218,11 +237,14 @@ Status HNSW::Insert(uint64_t node_id, const float* vector, size_t dim) {
 Status HNSW::Search(const float* query, size_t dim, size_t k,
                     size_t ef_search, const DeleteBitmap* tombstones,
                     std::vector<HNSWSearchResult>* results) const {
-  if (dim != options_.dim) {
+  if (dim == 0 || dim != options_.dim) {
     return Status::InvalidArgument("Query dimension mismatch");
   }
+  if (!query) {
+    return Status::InvalidArgument("Query vector cannot be null");
+  }
   results->clear();
-  if (!has_enter_node_ || num_nodes_ == 0 || k == 0) {
+  if (!has_enter_node_ || num_nodes_ == 0 || k == 0 || !IsNodeAccessible(enter_node_)) {
     return Status::OK();
   }
 
@@ -236,6 +258,7 @@ Status HNSW::Search(const float* query, size_t dim, size_t k,
       changed = false;
       if (curr_node < nodes_.size() && level < nodes_[curr_node].neighbors.size()) {
         for (uint64_t nbr : nodes_[curr_node].neighbors[level]) {
+          if (!IsNodeAccessible(nbr)) continue;
           float d = ComputeDistanceToNode(query, nbr);
           if (d < curr_dist) {
             curr_dist = d;
@@ -275,8 +298,9 @@ Status HNSW::Search(const float* query, size_t dim, size_t k,
 }
 
 Status HNSW::SaveSnapshot(Env* env, const std::string& snapshot_path) const {
+  const std::string tmp_path = snapshot_path + ".tmp";
   std::unique_ptr<WritableFile> file;
-  Status s = env->NewWritableFile(snapshot_path, &file);
+  Status s = env->NewWritableFile(tmp_path, &file);
   if (!s.ok()) return s;
 
   // Header: 64 bytes
@@ -292,6 +316,7 @@ Status HNSW::SaveSnapshot(Env* env, const std::string& snapshot_path) const {
   PutFixed64(&hdr, enter_node_);
   PutFixed32(&hdr, max_level_);
   PutFixed64(&hdr, num_nodes_);
+  PutFixed64(&hdr, snapshot_vector_count_);
 
   // Pad to 60 bytes
   hdr.resize(60, 0);
@@ -301,7 +326,11 @@ Status HNSW::SaveSnapshot(Env* env, const std::string& snapshot_path) const {
   PutFixed32(&hdr, header_crc);
 
   s = file->Append(Slice(hdr));
-  if (!s.ok()) return s;
+  if (!s.ok()) {
+    file->Close();
+    env->DeleteFile(tmp_path);
+    return s;
+  }
 
   // Node adjacency serialization
   std::string node_buf;
@@ -324,7 +353,11 @@ Status HNSW::SaveSnapshot(Env* env, const std::string& snapshot_path) const {
     if (node_buf.size() >= 64 * 1024) {
       body_crc = crc32c::Extend(body_crc, node_buf.data(), node_buf.size());
       s = file->Append(Slice(node_buf));
-      if (!s.ok()) return s;
+      if (!s.ok()) {
+        file->Close();
+        env->DeleteFile(tmp_path);
+        return s;
+      }
       node_buf.clear();
     }
   }
@@ -332,24 +365,44 @@ Status HNSW::SaveSnapshot(Env* env, const std::string& snapshot_path) const {
   if (!node_buf.empty()) {
     body_crc = crc32c::Extend(body_crc, node_buf.data(), node_buf.size());
     s = file->Append(Slice(node_buf));
-    if (!s.ok()) return s;
+    if (!s.ok()) {
+      file->Close();
+      env->DeleteFile(tmp_path);
+      return s;
+    }
   }
 
   // Footer CRC
   char footer_crc_bytes[4];
   EncodeFixed32(footer_crc_bytes, crc32c::Mask(body_crc));
   s = file->Append(Slice(footer_crc_bytes, 4));
-  if (!s.ok()) return s;
-
-  s = file->Flush();
-  if (!s.ok()) return s;
-  return file->Sync();
+  if (s.ok()) s = file->Sync();
+  if (s.ok()) s = file->Close();
+  file.reset();
+  if (!s.ok()) {
+    env->DeleteFile(tmp_path);
+    return s;
+  }
+  s = env->RenameFile(tmp_path, snapshot_path);
+  if (!s.ok()) {
+    env->DeleteFile(tmp_path);
+  }
+  return s;
 }
 
 Status HNSW::LoadSnapshot(Env* env, const std::string& snapshot_path) {
+  static constexpr uint32_t kMaxSupportedLevel = 128;
+
   std::unique_ptr<SequentialFile> file;
   Status s = env->NewSequentialFile(snapshot_path, &file);
   if (!s.ok()) return s;
+
+  uint64_t file_size = 0;
+  s = env->GetFileSize(snapshot_path, &file_size);
+  if (!s.ok()) return s;
+  if (file_size < kHeaderSize + 4) {
+    return Status::Corruption("HNSW snapshot: file too small");
+  }
 
   // Read 64-byte header
   char hdr_buf[kHeaderSize];
@@ -375,29 +428,36 @@ Status HNSW::LoadSnapshot(Env* env, const std::string& snapshot_path) {
   uint32_t dim = DecodeFixed32(p); p += 4;
   if (dim != options_.dim) return Status::InvalidArgument("HNSW snapshot: dimension mismatch");
 
-  p += 1; // skip metric
-  options_.M = DecodeFixed16(p); p += 2;
-  options_.max_M0 = DecodeFixed16(p); p += 2;
-  options_.efConstruction = DecodeFixed32(p); p += 4;
-  enter_node_ = DecodeFixed64(p); p += 8;
-  max_level_ = DecodeFixed32(p); p += 4;
-  num_nodes_ = DecodeFixed64(p); p += 8;
+  auto metric = static_cast<MetricType>(*reinterpret_cast<const uint8_t*>(p)); p += 1;
+  if (metric != options_.metric) return Status::InvalidArgument("HNSW snapshot: metric mismatch");
 
-  has_enter_node_ = (num_nodes_ > 0);
+  uint16_t hdr_m = DecodeFixed16(p); p += 2;
+  uint16_t hdr_max_m0 = DecodeFixed16(p); p += 2;
+  uint32_t hdr_ef_construction = DecodeFixed32(p); p += 4;
+  uint64_t hdr_enter = DecodeFixed64(p); p += 8;
+  uint32_t hdr_max_level = DecodeFixed32(p); p += 4;
+  uint64_t hdr_num_nodes = DecodeFixed64(p); p += 8;
+  uint64_t hdr_snap_vecs = DecodeFixed64(p); p += 8;
 
-  // Read full remainder of file into memory for node reconstruction
-  uint64_t file_size = 0;
-  env->GetFileSize(snapshot_path, &file_size);
-  if (file_size < kHeaderSize + 4) {
-    return Status::Corruption("HNSW snapshot: file too small");
+  if (hdr_max_level > kMaxSupportedLevel) {
+    return Status::Corruption("HNSW snapshot: max_level out of range");
   }
 
   size_t body_size = static_cast<size_t>(file_size - kHeaderSize - 4);
+  if (hdr_num_nodes > body_size / 14 + (body_size == 0 ? 0 : 1)) {
+    return Status::Corruption("HNSW snapshot: node count exceeds body size");
+  }
+  if (hdr_num_nodes == 0 && body_size > 0) {
+    return Status::Corruption("HNSW snapshot: unexpected body with zero nodes");
+  }
+
   std::vector<char> body(body_size);
-  Slice body_slice;
-  s = file->Read(body_size, &body_slice, body.data());
-  if (!s.ok() || body_slice.size() < body_size) {
-    return Status::Corruption("HNSW snapshot: truncated body");
+  if (body_size > 0) {
+    Slice body_slice;
+    s = file->Read(body_size, &body_slice, body.data());
+    if (!s.ok() || body_slice.size() < body_size) {
+      return Status::Corruption("HNSW snapshot: truncated body");
+    }
   }
 
   char footer_buf[4];
@@ -413,43 +473,80 @@ Status HNSW::LoadSnapshot(Env* env, const std::string& snapshot_path) {
     return Status::Corruption("HNSW snapshot: footer checksum mismatch");
   }
 
-  // Parse nodes
+  // Parse nodes cleanly before committing state
   const char* bp = body.data();
   const char* limit = bp + body_size;
 
-  nodes_.clear();
-  nodes_.resize(num_nodes_);
+  std::vector<Node> parsed_nodes(hdr_num_nodes);
+  uint64_t parsed_count = 0;
 
   while (bp < limit) {
-    if (limit - bp < 12) break;
+    if (limit - bp < 12) {
+      return Status::Corruption("HNSW snapshot: truncated node header");
+    }
     uint64_t nid = DecodeFixed64(bp); bp += 8;
     uint32_t lvl = DecodeFixed32(bp); bp += 4;
 
-    if (nid >= nodes_.size()) {
-      nodes_.resize(nid + 1);
+    if (lvl > kMaxSupportedLevel || nid > 100000000ULL) {
+      return Status::Corruption("HNSW snapshot: node metadata out of range");
     }
 
-    nodes_[nid].id = nid;
-    nodes_[nid].level = lvl;
-    nodes_[nid].neighbors.resize(lvl + 1);
+    if (nid >= parsed_nodes.size()) {
+      parsed_nodes.resize(nid + 1);
+    }
+
+    parsed_nodes[nid].id = nid;
+    parsed_nodes[nid].level = lvl;
+    parsed_nodes[nid].neighbors.resize(static_cast<size_t>(lvl) + 1);
 
     for (uint32_t l = 0; l <= lvl; ++l) {
-      if (limit - bp < 2) break;
+      if (limit - bp < 2) {
+        return Status::Corruption("HNSW snapshot: truncated neighbor count");
+      }
       uint16_t deg = DecodeFixed16(bp); bp += 2;
-      nodes_[nid].neighbors[l].resize(deg);
+      if (static_cast<size_t>(limit - bp) < static_cast<size_t>(deg) * 8) {
+        return Status::Corruption("HNSW snapshot: truncated neighbor list");
+      }
+      parsed_nodes[nid].neighbors[l].resize(deg);
       for (uint16_t d = 0; d < deg; ++d) {
-        if (limit - bp < 8) break;
-        nodes_[nid].neighbors[l][d] = DecodeFixed64(bp);
+        parsed_nodes[nid].neighbors[l][d] = DecodeFixed64(bp);
         bp += 8;
       }
     }
+    ++parsed_count;
   }
+
+  if (parsed_count != hdr_num_nodes) {
+    return Status::Corruption("HNSW snapshot: parsed node count mismatch");
+  }
+  if (hdr_num_nodes > 0 && (hdr_enter >= parsed_nodes.size() || parsed_nodes[hdr_enter].neighbors.empty())) {
+    return Status::Corruption("HNSW snapshot: invalid entry point");
+  }
+  for (const auto& node : parsed_nodes) {
+    for (const auto& lvl_nbrs : node.neighbors) {
+      for (uint64_t nbr : lvl_nbrs) {
+        if (nbr >= parsed_nodes.size() || parsed_nodes[nbr].neighbors.empty()) {
+          return Status::Corruption("HNSW snapshot: dangling neighbor edge");
+        }
+      }
+    }
+  }
+
+  options_.M = hdr_m;
+  options_.max_M0 = hdr_max_m0;
+  options_.efConstruction = hdr_ef_construction;
+  enter_node_ = hdr_enter;
+  max_level_ = hdr_max_level;
+  num_nodes_ = hdr_num_nodes;
+  snapshot_vector_count_ = hdr_snap_vecs;
+  has_enter_node_ = (num_nodes_ > 0);
+  nodes_ = std::move(parsed_nodes);
 
   return Status::OK();
 }
 
 Status HNSW::ReplayTail(uint64_t from_id, const std::vector<float>& tail_vectors, size_t dim) {
-  if (dim != options_.dim) return Status::InvalidArgument("Dimension mismatch");
+  if (dim == 0 || dim != options_.dim) return Status::InvalidArgument("Dimension mismatch");
   size_t count = tail_vectors.size() / dim;
   for (size_t i = 0; i < count; ++i) {
     uint64_t nid = from_id + i;
@@ -457,18 +554,22 @@ Status HNSW::ReplayTail(uint64_t from_id, const std::vector<float>& tail_vectors
     Status s = Insert(nid, v, dim);
     if (!s.ok()) return s;
   }
+  if (from_id + count > snapshot_vector_count_) {
+    snapshot_vector_count_ = from_id + count;
+  }
   return Status::OK();
 }
 
 Status HNSW::Rebuild(const DeleteBitmap& tombstones,
                      const std::vector<float>& vectors,
                      size_t dim) {
-  if (dim != options_.dim) return Status::InvalidArgument("Dimension mismatch");
+  if (dim == 0 || dim != options_.dim) return Status::InvalidArgument("Dimension mismatch");
 
   // Reset graph topology
   nodes_.clear();
   flat_vectors_.clear();
   num_nodes_ = 0;
+  snapshot_vector_count_ = 0;
   max_level_ = 0;
   enter_node_ = 0;
   has_enter_node_ = false;
@@ -482,6 +583,7 @@ Status HNSW::Rebuild(const DeleteBitmap& tombstones,
     Status s = Insert(vid, v, dim);
     if (!s.ok()) return s;
   }
+  snapshot_vector_count_ = total_vecs;
 
   return Status::OK();
 }

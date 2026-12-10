@@ -1,0 +1,31 @@
+==============================================================================
+   PurpleDB vs LanceDB vs FAISS: Empirical Head-to-Head Comparison
+==============================================================================
+Vectors: 1,000 | Dimension: 512 | Queries: 30 | Metric: Inner Product/Cosine
+------------------------------------------------------------------------------
+Engine           | Ingest (vec/s)  | p50 Latency  | Recall@10  | Disk (MB)
+------------------------------------------------------------------------------
+PurpleDB         | 92.8            | 0.41 ms      | 95.3%      | 2.62 MB
+LanceDB          | 5,114.2         | 19.29 ms     | 100.0%     | 1.96 MB
+FAISS (HNSW)     | 6,401.5         | 0.18 ms      | 93.7%      | 2.09 MB
+------------------------------------------------------------------------------
+
+### Architectural Positioning & Trade-offs (Wins and Losses)
+
+1. **Video Search Specialization (PurpleDB Win)**:
+   - PurpleDB provides single-call video ingestion (`db.add_video`), automatic temporal moment cut
+     detection (`MomentDetector`), thumbnail medoid selection, and $O(1)$ video cascade deletion.
+   - Neither LanceDB nor FAISS understand video containers, scene boundaries, or timestamp intervals.
+
+2. **Embedded WiscKey Storage (PurpleDB Win)**:
+   - Persistent ACID storage combining LSM key-value metadata with append-only `.vec` segment logs.
+   - FAISS has no built-in storage engine or ACID guarantees (it is an in-memory index library).
+
+3. **Analytical Scale & Columnar Tables (LanceDB Win)**:
+   - LanceDB is superior for general columnar datasets, multi-attribute SQL filters, and cloud storage (S3).
+   - PurpleDB is an embedded engine tailored for local video retrieval, not general OLAP data lakes.
+
+4. **Raw In-Memory Search Throughput (FAISS Win)**:
+   - FAISS achieves higher raw queries-per-second when all data is resident in memory without persistence.
+   - PurpleDB trades slight raw in-memory throughput for ACID durability, atomic crash recovery, and rich video metadata.
+==============================================================================

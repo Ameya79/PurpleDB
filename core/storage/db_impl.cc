@@ -72,6 +72,10 @@ DBImpl::~DBImpl() {
   if (bg_thread_.joinable()) {
     bg_thread_.join();
   }
+  if (db_lock_) {
+    env_->UnlockFile(db_lock_);
+    db_lock_ = nullptr;
+  }
 }
 
 Status DBImpl::Recover() {
@@ -86,6 +90,11 @@ Status DBImpl::Recover() {
     if (!s.ok()) return s;
   } else if (options_.error_if_exists) {
     return Status::InvalidArgument(dbname_, "database directory already exists");
+  }
+
+  Status lock_status = env_->LockFile(LockFileName(dbname_), &db_lock_);
+  if (!lock_status.ok()) {
+    return lock_status;
   }
 
   const bool has_current = env_->FileExists(CurrentFileName(dbname_));
@@ -209,6 +218,8 @@ Status DBImpl::FlushMemTableToOutputFile(MemTable* mem, uint64_t new_log_number)
   s = builder.Finish();
   if (s.ok()) {
     s = file->Close();
+  } else {
+    file->Close();
   }
   file.reset();
 
@@ -220,6 +231,9 @@ Status DBImpl::FlushMemTableToOutputFile(MemTable* mem, uint64_t new_log_number)
                    Slice(largest_key));
     }
     s = versions_->LogAndApply(&edit);
+  }
+  if (!s.ok()) {
+    env_->DeleteFile(sst_name);
   }
 
   return s;
@@ -243,7 +257,10 @@ Status DBImpl::MaybeFlushMemTable() {
   log_file_.reset();
 
   Status s = env_->NewWritableFile(LogFileName(dbname_, new_log_number), &log_file_);
-  if (!s.ok()) return s;
+  if (!s.ok()) {
+    bg_error_ = s;
+    return s;
+  }
   log_ = std::make_unique<wal::WalWriter>(log_file_.get());
 
   // Dump imm_ to SSTable
@@ -252,6 +269,8 @@ Status DBImpl::MaybeFlushMemTable() {
     env_->DeleteFile(LogFileName(dbname_, log_number_));
     log_number_ = new_log_number;
     imm_.reset();
+  } else {
+    bg_error_ = s;
   }
   MaybeScheduleCompaction();
 
@@ -260,6 +279,9 @@ Status DBImpl::MaybeFlushMemTable() {
 
 Status DBImpl::FlushMemTable() {
   std::lock_guard<std::mutex> lock(mutex_);
+  if (!bg_error_.ok()) {
+    return bg_error_;
+  }
   if (mem_->Count() == 0) {
     return Status::OK();
   }
@@ -275,7 +297,10 @@ Status DBImpl::FlushMemTable() {
   log_file_.reset();
 
   Status s = env_->NewWritableFile(LogFileName(dbname_, new_log_number), &log_file_);
-  if (!s.ok()) return s;
+  if (!s.ok()) {
+    bg_error_ = s;
+    return s;
+  }
   log_ = std::make_unique<wal::WalWriter>(log_file_.get());
 
   s = FlushMemTableToOutputFile(imm_.get(), new_log_number);
@@ -283,6 +308,8 @@ Status DBImpl::FlushMemTable() {
     env_->DeleteFile(LogFileName(dbname_, log_number_));
     log_number_ = new_log_number;
     imm_.reset();
+  } else {
+    bg_error_ = s;
   }
   MaybeScheduleCompaction();
   return s;
@@ -301,18 +328,29 @@ Status DBImpl::Delete(const WriteOptions& options, const Slice& key) {
 }
 
 Status DBImpl::Write(const WriteOptions& options, WriteBatch* updates) {
-  if (updates == nullptr || updates->Count() == 0) {
+  if (updates == nullptr) {
     return Status::OK();
   }
 
   std::unique_lock<std::mutex> lock(mutex_);
 
+  if (!bg_error_.ok()) {
+    return bg_error_;
+  }
+  if (!log_file_ || !log_) {
+    return Status::IOError(dbname_, "WAL file unavailable");
+  }
+  if (updates->Count() == 0) return options.sync ? log_file_->Sync() : Status::OK();
+
   // Backpressure & write throttling:
   // If Level 0 has too many files, compaction is falling behind.
   // Slow down writes at >= 8 files, hard stop/stall at >= 12 files.
-  while (!shutting_down_ && versions_->NumLevelFiles(0) >= 12) {
+  while (!shutting_down_ && bg_error_.ok() && versions_->NumLevelFiles(0) >= 12) {
     MaybeScheduleCompaction();
     bg_cv_.wait(lock);
+  }
+  if (!bg_error_.ok()) {
+    return bg_error_;
   }
   if (shutting_down_) {
     return Status::Corruption("database is shutting down");
@@ -324,6 +362,9 @@ Status DBImpl::Write(const WriteOptions& options, WriteBatch* updates) {
   // Check if MemTable needs flush
   Status s = MaybeFlushMemTable();
   if (!s.ok()) return s;
+  if (!log_file_ || !log_) {
+    return Status::IOError(dbname_, "WAL file unavailable");
+  }
 
   const SequenceNumber seq = last_sequence_ + 1;
   updates->SetSequence(seq);
@@ -561,7 +602,7 @@ void DBImpl::MaybeScheduleCompaction() {
   if (bg_compaction_scheduled_) {
     return;
   }
-  if (shutting_down_ || !recovered_) {
+  if (shutting_down_ || !recovered_ || !bg_error_.ok()) {
     return;
   }
   if (imm_ == nullptr && versions_->PickCompactionLevel() < 0) {
@@ -581,27 +622,36 @@ void DBImpl::BackgroundThreadEntry() {
       break;
     }
 
-    if (imm_ != nullptr) {
-      uint64_t new_log_number = versions_->NewFileNumber();
-      if (log_file_) {
-        log_file_->Close();
-      }
-      log_.reset();
-      log_file_.reset();
-      Status s = env_->NewWritableFile(LogFileName(dbname_, new_log_number), &log_file_);
-      if (s.ok()) {
-        log_ = std::make_unique<wal::WalWriter>(log_file_.get());
-        s = FlushMemTableToOutputFile(imm_.get(), new_log_number);
-        if (s.ok()) {
-          env_->DeleteFile(LogFileName(dbname_, log_number_));
-          log_number_ = new_log_number;
-          imm_.reset();
+    if (bg_error_.ok()) {
+      if (imm_ != nullptr) {
+        uint64_t new_log_number = versions_->NewFileNumber();
+        if (log_file_) {
+          log_file_->Close();
         }
-      }
-    } else {
-      auto c = versions_->PickCompaction();
-      if (c != nullptr) {
-        DoCompactionWork(c.get());
+        log_.reset();
+        log_file_.reset();
+        Status s = env_->NewWritableFile(LogFileName(dbname_, new_log_number), &log_file_);
+        if (s.ok()) {
+          log_ = std::make_unique<wal::WalWriter>(log_file_.get());
+          s = FlushMemTableToOutputFile(imm_.get(), new_log_number);
+          if (s.ok()) {
+            env_->DeleteFile(LogFileName(dbname_, log_number_));
+            log_number_ = new_log_number;
+            imm_.reset();
+          } else {
+            bg_error_ = s;
+          }
+        } else {
+          bg_error_ = s;
+        }
+      } else {
+        auto c = versions_->PickCompaction();
+        if (c != nullptr) {
+          Status s = DoCompactionWork(c.get());
+          if (!s.ok()) {
+            bg_error_ = s;
+          }
+        }
       }
     }
 
@@ -609,7 +659,7 @@ void DBImpl::BackgroundThreadEntry() {
     bg_cv_.notify_all();
 
     // Check if more compaction work is needed
-    if (imm_ != nullptr || versions_->PickCompactionLevel() >= 0) {
+    if (bg_error_.ok() && (imm_ != nullptr || versions_->PickCompactionLevel() >= 0)) {
       bg_compaction_scheduled_ = true;
     }
   }

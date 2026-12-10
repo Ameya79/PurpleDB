@@ -1,6 +1,6 @@
 #include "core/pipeline/moment_detector.h"
 #include "core/vector/distance.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <vector>
 

@@ -2,7 +2,7 @@
 #include "core/storage/db_impl.h"
 #include "core/storage/env.h"
 #include "core/storage/filename.h"
-#include "util/test_harness.h"
+#include "core/util/test_harness.h"
 
 #include <string>
 #include <vector>
