@@ -5,6 +5,20 @@ All notable changes to PurpleDB will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-13
+
+### Security & Reliability
+- Validated LSM `VersionEdit` file levels against `kNumLevels` (`< 7`) and checked `VersionSet::Builder::Apply` bounds across `MANIFEST` decoding and compaction.
+- Validated `CURRENT` manifest filenames in `VersionSet::Recover` to reject empty, non-manifest, or path-traversal (`..`/separator) entries.
+- Guarded `MomentDetector::DetectMoments` against zero dimensions, `size_t` multiplication overflow, and non-finite frame timestamps.
+- Hardened `pdb_open_with_options` in the C ABI (`core/purpledb_c.cc`) to validate `embedder_type` (`"mock"`/`"local"`), validate `hnsw_M <= UINT16_MAX`, and wire `block_cache_size`.
+- Confined HTTP `/ingest` `video_path` inputs to `PURPLEDB_MEDIA_ROOT` in [examples/fastapi_app.py](examples/fastapi_app.py) and [examples/flask_app.py](examples/flask_app.py), capped `/search/image` uploads at 20 MiB, switched examples to configurable `PURPLEDB_EMBEDDER` (default `"clip"`), and added `threading.Lock` synchronization to [examples/django_example.py](examples/django_example.py).
+- Enforced `maxBuffer` and open/request timeout worker cleanup on persistent Node.js sessions in `bindings/node/index.cjs`.
+- Closed PIL file handles deterministically in `OnnxClipEmbedder.embed_images`.
+
+### Documentation & Packaging
+- Aligned PyPI `Development Status` classifier (`4 - Beta`) with README maturity disclosure and updated README quickstarts/requirements (`ffmpeg` prerequisite, C ABI embedder scope, PyPI live status, npm pending note).
+
 ## [1.0.0] - 2026-11-15
 
 ### Added

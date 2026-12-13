@@ -83,7 +83,7 @@ All comparative claims and performance numbers below are verified against empiri
 
 **Python (PyPI or repository source)**:
 ```bash
-# Install from PyPI (once published) with ONNX CLIP support
+# Install from PyPI with ONNX CLIP support
 python -m pip install "purpledb[clip]"
 
 # Or install directly from source
@@ -93,12 +93,14 @@ python -m pip install ".[clip]"
 python -m purpledb.download_models
 python -m purpledb.download_models --verify-checksums
 ```
+> Note: Video container ingestion (`db.add_video("...")`) requires `ffmpeg` installed on `PATH`; ingesting pre-decoded frames (`db.add_decoded_frames(...)`) requires no external binary.
 
 **Node.js (npm)**:
 ```bash
+# Package source is in bindings/node/ (npm registry publication pending; pack locally via `npm pack ./bindings/node`)
 npm install purpledb
 ```
-Requires Python >= 3.9 with `purpledb==1.0.0` installed (and FFmpeg on `PATH` for video ingestion). See the [Node.js client guide](bindings/node/README.md).
+Requires Python >= 3.9 with `purpledb==1.0.1` installed (and FFmpeg on `PATH` for video ingestion). See the [Node.js client guide](bindings/node/README.md).
 
 ### Basic Usage
 
@@ -140,7 +142,7 @@ with purpledb.open("./my_videos", embedder="clip") as db:
 
 ## Quickstart (C / C++ Native ABI)
 
-PurpleDB exports a stable pure C99 foreign function interface ([`core/include/purpledb/purpledb_c.h`](core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions crossing the ABI boundary:
+PurpleDB exports a stable pure C99 foreign function interface ([`core/include/purpledb/purpledb_c.h`](core/include/purpledb/purpledb_c.h)) with opaque handles and zero exceptions crossing the ABI boundary. The C ABI currently bundles the built-in `"mock"` / `"local"` deterministic embedder (`dim=32`) for C integration and testing; real ONNX CLIP embeddings run through the Python package (`purpledb.open(..., embedder="clip")`).
 
 ```c
 #include <purpledb/purpledb_c.h>

@@ -2,12 +2,14 @@
 
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "core/embed/mock_embedder.h"
 #include "core/query/query_engine.h"
+#include "core/storage/cache.h"
 
 using namespace purpledb;
 
@@ -58,13 +60,25 @@ int pdb_open_with_options(const char* dbname,
                           const pdb_options_t* options,
                           const char* embedder_type,
                           pdb_t** out_db) {
-  (void)embedder_type;
   ClearLastError();
   if (!dbname || !out_db) {
     SetLastError("Invalid argument: dbname and out_db cannot be null");
     return PDB_INVALID_ARGUMENT;
   }
   *out_db = nullptr;
+
+  if (embedder_type && embedder_type[0] != '\0') {
+    if (std::strcmp(embedder_type, "mock") != 0 &&
+        std::strcmp(embedder_type, "local") != 0) {
+      if (std::strcmp(embedder_type, "clip") == 0 ||
+          std::strcmp(embedder_type, "onnx") == 0) {
+        SetLastError("Invalid argument: C ABI supports 'mock'/'local' embedders; use Python purpledb.open(..., embedder='clip') for ONNX CLIP");
+      } else {
+        SetLastError(std::string("Invalid argument: unsupported embedder_type '") + embedder_type + "'");
+      }
+      return PDB_INVALID_ARGUMENT;
+    }
+  }
 
   try {
     QueryOptions q_opts;
@@ -74,8 +88,15 @@ int pdb_open_with_options(const char* dbname,
       if (options->write_buffer_size > 0) {
         q_opts.vector_options.kv_options.write_buffer_size = options->write_buffer_size;
       }
+      if (options->block_cache_size > 0) {
+        q_opts.vector_options.kv_options.block_cache = NewLRUCache(options->block_cache_size);
+      }
       q_opts.vector_options.enable_hnsw = (options->enable_hnsw != 0);
       if (options->hnsw_M > 0) {
+        if (options->hnsw_M > std::numeric_limits<uint16_t>::max()) {
+          SetLastError("Invalid argument: hnsw_M exceeds uint16 maximum");
+          return PDB_INVALID_ARGUMENT;
+        }
         q_opts.vector_options.hnsw_M = static_cast<uint16_t>(options->hnsw_M);
       }
       if (options->hnsw_efSearch > 0) {

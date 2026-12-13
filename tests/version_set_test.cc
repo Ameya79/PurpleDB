@@ -1,6 +1,7 @@
 #include "core/storage/version_set.h"
 #include "core/storage/env.h"
 #include "core/storage/filename.h"
+#include "core/util/coding.h"
 #include "core/util/test_harness.h"
 
 #include <string>
@@ -140,6 +141,46 @@ TEST(VersionSetTest, LevelOrderingAndCompactionPicker) {
     ASSERT_STATUS_OK(vset.LogAndApply(&edit_l0));
     ASSERT_EQ(vset.PickCompactionLevel(), 0);
   }
+
+  env->DeleteDir(dbdir);
+}
+
+TEST(VersionSetTest, RejectsOutOfBoundsLevelAndInvalidManifestRef) {
+  std::string raw_new;
+  PutVarint32(&raw_new, 7);  // kNewFile
+  PutVarint32(&raw_new, static_cast<uint32_t>(kNumLevels));
+  PutVarint64(&raw_new, 1);
+  PutVarint64(&raw_new, 100);
+  PutLengthPrefixedSlice(&raw_new, Slice("a"));
+  PutLengthPrefixedSlice(&raw_new, Slice("b"));
+  VersionEdit decoded;
+  ASSERT_TRUE(decoded.DecodeFrom(Slice(raw_new)).IsCorruption());
+
+  std::string raw_del;
+  PutVarint32(&raw_del, 6);  // kDeletedFile
+  PutVarint32(&raw_del, static_cast<uint32_t>(kNumLevels + 4));
+  PutVarint64(&raw_del, 2);
+  ASSERT_TRUE(decoded.DecodeFrom(Slice(raw_del)).IsCorruption());
+
+  Env* env = Env::Default();
+  std::string dbdir = "test_bad_current_db";
+  env->DeleteDir(dbdir);
+  ASSERT_STATUS_OK(env->CreateDirIfMissing(dbdir));
+
+  auto write_current = [&](const std::string& content) {
+    std::unique_ptr<WritableFile> f;
+    ASSERT_STATUS_OK(env->NewWritableFile(CurrentFileName(dbdir), &f));
+    ASSERT_STATUS_OK(f->Append(Slice(content)));
+    ASSERT_STATUS_OK(f->Close());
+  };
+
+  write_current("../MANIFEST-000001\n");
+  VersionSet bad_traversal(dbdir, env);
+  ASSERT_TRUE(bad_traversal.Recover().IsCorruption());
+
+  write_current("000001.sst\n");
+  VersionSet bad_type(dbdir, env);
+  ASSERT_TRUE(bad_type.Recover().IsCorruption());
 
   env->DeleteDir(dbdir);
 }

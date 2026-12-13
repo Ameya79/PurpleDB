@@ -1,6 +1,6 @@
 {
   "name": "purpledb",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Node.js client for PurpleDB, the embedded multimodal database for semantic video and image search",
   "main": "index.cjs",
   "module": "index.mjs",

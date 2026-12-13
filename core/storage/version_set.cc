@@ -108,6 +108,9 @@ bool Version::Get(const Slice& user_key, SequenceNumber snapshot_seq,
 }
 
 uint64_t Version::TotalBytes(int level) const {
+  if (level < 0 || level >= kNumLevels) {
+    return 0;
+  }
   uint64_t total = 0;
   for (const auto& f : files_[level]) {
     total += f.file_size;
@@ -119,6 +122,9 @@ void Version::GetOverlappingInputs(int level, const Slice& smallest_user,
                                    const Slice& largest_user,
                                    std::vector<FileMetaData>* inputs) const {
   inputs->clear();
+  if (level < 0 || level >= kNumLevels) {
+    return;
+  }
   for (const auto& f : files_[level]) {
     Slice f_smallest = (f.smallest.size() >= 8) ? Slice(f.smallest.data(), f.smallest.size() - 8) : Slice(f.smallest);
     Slice f_largest = (f.largest.size() >= 8) ? Slice(f.largest.data(), f.largest.size() - 8) : Slice(f.largest);
@@ -154,10 +160,13 @@ class VersionSet::Builder {
     base_->Unref();
   }
 
-  void Apply(const VersionEdit* edit) {
+  Status Apply(const VersionEdit* edit) {
     // Delete files
     for (const auto& df : edit->deleted_files()) {
       const int level = df.first;
+      if (level < 0 || level >= kNumLevels) {
+        return Status::Corruption("VersionEdit: deleted file level out of range");
+      }
       const uint64_t number = df.second;
       auto& flist = added_files_[level];
       flist.erase(
@@ -169,9 +178,13 @@ class VersionSet::Builder {
     // Add new files
     for (const auto& nf : edit->new_files()) {
       const int level = nf.first;
+      if (level < 0 || level >= kNumLevels) {
+        return Status::Corruption("VersionEdit: new file level out of range");
+      }
       const FileMetaData& f = nf.second;
       added_files_[level].push_back(f);
     }
+    return Status::OK();
   }
 
   void SaveTo(Version* v) {
@@ -337,12 +350,15 @@ Status VersionSet::LogAndApply(VersionEdit* edit) {
 
   Version* v = new Version(this);
   Builder builder(this, current_);
-  builder.Apply(edit);
+  Status s = builder.Apply(edit);
+  if (!s.ok()) {
+    delete v;
+    return s;
+  }
   builder.SaveTo(v);
 
   // Initialize new manifest if needed
   std::string new_manifest_file;
-  Status s;
   if (descriptor_log_ == nullptr) {
     assert(descriptor_file_ == nullptr);
     new_manifest_file = ManifestFileName(dbname_, manifest_file_number_);
@@ -429,6 +445,15 @@ Status VersionSet::Recover() {
   if (manifest_line.empty()) {
     return Status::Corruption("CURRENT file is empty");
   }
+  uint64_t manifest_num = 0;
+  FileType manifest_type = kCurrentFile;
+  if (manifest_line.find('/') != std::string::npos ||
+      manifest_line.find('\\') != std::string::npos ||
+      manifest_line.find("..") != std::string::npos ||
+      !ParseFileName(manifest_line, &manifest_num, &manifest_type) ||
+      manifest_type != kDescriptorFile) {
+    return Status::Corruption("CURRENT file contains invalid manifest reference");
+  }
 
   std::string dscname = dbname_ + "/" + manifest_line;
   std::unique_ptr<SequentialFile> mfile;
@@ -450,7 +475,8 @@ Status VersionSet::Recover() {
     s = edit.DecodeFrom(record);
     if (!s.ok()) return s;
 
-    builder.Apply(&edit);
+    s = builder.Apply(&edit);
+    if (!s.ok()) return s;
 
     if (edit.has_log_number()) log_num = edit.log_number();
     if (edit.has_prev_log_number()) prev_log_num = edit.prev_log_number();
@@ -458,12 +484,7 @@ Status VersionSet::Recover() {
     if (edit.has_last_sequence()) last_seq = edit.last_sequence();
   }
 
-  // Parse manifest number from filename: MANIFEST-%06llu
-  uint64_t manifest_num = 0;
-  if (std::sscanf(manifest_line.c_str(), "MANIFEST-%llu",
-                  reinterpret_cast<unsigned long long*>(&manifest_num)) == 1) {
-    manifest_file_number_ = manifest_num;
-  }
+  manifest_file_number_ = manifest_num;
 
   if (next_file > 0) next_file_number_ = next_file;
   if (last_seq > 0) last_sequence_ = last_seq;

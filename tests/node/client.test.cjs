@@ -74,6 +74,13 @@ test('persistent session, filters, image search, special queries and ESM import 
     const reopened = new PurpleDB(dbPath, { dim: 32 });
     const stats = await reopened.stats();
     assert.equal(stats.num_videos, 2);
+
+    const bounded = await PurpleDB.open(dbPath, { dim: 32, maxBuffer: 64 });
+    try {
+      await assert.rejects(bounded.search('bounded', { topK: 5 }), /maxBuffer/i);
+    } finally {
+      await bounded.close();
+    }
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

@@ -148,9 +148,11 @@ class OnnxClipEmbedder(Embedder):
                 if len(raw_bytes) == 224 * 224 * 3:
                     pil_images.append(Image.frombytes("RGB", (224, 224), raw_bytes))
                 else:
-                    pil_images.append(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
+                    with Image.open(io.BytesIO(raw_bytes)) as opened:
+                        pil_images.append(opened.convert("RGB"))
             elif isinstance(img, (str, Path)):
-                pil_images.append(Image.open(img).convert("RGB"))
+                with Image.open(img) as opened:
+                    pil_images.append(opened.convert("RGB"))
             else:
                 arr = np.asarray(img, dtype=np.uint8)
                 pil_images.append(Image.fromarray(arr).convert("RGB"))

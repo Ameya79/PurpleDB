@@ -109,8 +109,19 @@ class TestFeature05PackagingPipeline:
             "cibuildwheel configuration must explicitly skip unsupported architectures or versions"
         )
 
-    def test_f05_t2_clean_import_from_distribution(self) -> None:
-        """Boundary: Verify purpledb package is importable and exposes __version__ == 1.0.0."""
+    def test_f05_t2_clean_import_from_distribution(self, repo_root: Path) -> None:
+        """Boundary: Verify purpledb package is importable and matches pyproject.toml version."""
         import purpledb
+
+        pyproject_text = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+        if tomllib is not None:
+            expected_version = tomllib.loads(pyproject_text)["project"]["version"]
+        else:
+            match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.M)
+            assert match is not None
+            expected_version = match.group(1)
+
         assert hasattr(purpledb, "__version__"), "purpledb must expose __version__"
-        assert purpledb.__version__ == "1.0.0", f"Expected version 1.0.0, got: {purpledb.__version__}"
+        assert purpledb.__version__ == expected_version, (
+            f"Expected version {expected_version}, got: {purpledb.__version__}"
+        )

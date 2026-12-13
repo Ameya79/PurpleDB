@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include "core/vector/distance.h"
 
@@ -25,9 +26,20 @@ Status MomentDetector::DetectMoments(const std::string& video_id,
   if (n_frames == 0) {
     return Status::OK();
   }
+  if (dim == 0) {
+    return Status::InvalidArgument("dim must be positive");
+  }
+  if (n_frames > std::numeric_limits<size_t>::max() / dim) {
+    return Status::InvalidArgument("embeddings size overflow");
+  }
 
   if (timestamps.size() != n_frames) {
     return Status::InvalidArgument("timestamps and frames count mismatch");
+  }
+  for (double ts : timestamps) {
+    if (!std::isfinite(ts)) {
+      return Status::InvalidArgument("timestamps must be finite");
+    }
   }
   if (embeddings.size() != n_frames * dim) {
     return Status::InvalidArgument("embeddings size mismatch with frames and dim");

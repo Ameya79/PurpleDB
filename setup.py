@@ -71,7 +71,7 @@ class CMakeBuild(build_ext):
 
 setup(
     name="purpledb",
-    version="1.0.0",
+    version="1.0.1",
     author="PurpleDB Contributors",
     description="Embedded multimodal database for semantic video and image search",
     long_description=_build_pypi_long_description(),
@@ -87,7 +87,7 @@ setup(
     cmdclass={"build_ext": CMakeBuild},
     python_requires=">=3.9",
     classifiers=[
-        "Development Status :: 5 - Production/Stable",
+        "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",
         "Programming Language :: Python :: 3",
         "Programming Language :: C++",

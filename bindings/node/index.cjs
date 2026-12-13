@@ -60,6 +60,7 @@ class PurpleDB {
   #nextReqId = 1;
   #inflight = new Map();
   #exitHandler = null;
+  #exitPromise = null;
 
   constructor(path, options = {}) {
     if (!path || typeof path !== 'string') {
@@ -94,14 +95,23 @@ class PurpleDB {
     this.#readyPromise = new Promise((resolveReady, rejectReady) => {
       let settled = false;
       let stderr = '';
+      let lineBytes = 0;
+      let openTimer = null;
 
       const child = spawn(this.#python, [worker, '--stdio'], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.#child = child;
+      this.#exitPromise = new Promise((resolveExit) => {
+        child.once('exit', () => resolveExit());
+      });
 
       const failAll = (err) => {
+        if (openTimer) {
+          clearTimeout(openTimer);
+          openTimer = null;
+        }
         if (!settled) {
           settled = true;
           rejectReady(err);
@@ -112,6 +122,13 @@ class PurpleDB {
         this.#inflight.clear();
         this.#cleanupChildHandles();
       };
+
+      if (this.#timeoutMs > 0) {
+        openTimer = setTimeout(() => {
+          try { child.kill(); } catch (_) {}
+          failAll(new Error(`PurpleDB persistent open timed out after ${this.#timeoutMs} ms`));
+        }, this.#timeoutMs);
+      }
 
       const onProcessExit = () => {
         if (this.#child && !this.#child.killed) {
@@ -124,6 +141,21 @@ class PurpleDB {
       child.stderr.on('data', (chunk) => {
         if (stderr.length < 64 * 1024) {
           stderr += chunk.toString('utf8');
+        }
+      });
+
+      child.stdout.on('data', (chunk) => {
+        for (let i = 0; i < chunk.length; i += 1) {
+          if (chunk[i] === 0x0a) {
+            lineBytes = 0;
+          } else {
+            lineBytes += 1;
+            if (lineBytes > this.#maxBuffer) {
+              try { child.kill(); } catch (_) {}
+              failAll(new Error(`PurpleDB persistent response exceeded maxBuffer (${this.#maxBuffer} bytes)`));
+              return;
+            }
+          }
         }
       });
 
@@ -143,6 +175,11 @@ class PurpleDB {
 
       rl.on('line', (line) => {
         if (!line) return;
+        if (Buffer.byteLength(line, 'utf8') > this.#maxBuffer) {
+          try { child.kill(); } catch (_) {}
+          failAll(new Error(`PurpleDB persistent response exceeded maxBuffer (${this.#maxBuffer} bytes)`));
+          return;
+        }
         let msg;
         try {
           msg = JSON.parse(line);
@@ -152,6 +189,10 @@ class PurpleDB {
         }
         if (!settled) {
           settled = true;
+          if (openTimer) {
+            clearTimeout(openTimer);
+            openTimer = null;
+          }
           if (msg.ok) {
             resolveReady();
           } else {
@@ -284,6 +325,14 @@ class PurpleDB {
       if (this.#timeoutMs > 0) {
         timer = setTimeout(() => {
           this.#inflight.delete(id);
+          const timedOutChild = this.#child;
+          this.#cleanupChildHandles();
+          if (timedOutChild && !timedOutChild.killed) {
+            try { timedOutChild.kill(); } catch (_) {}
+          }
+          if (timedOutChild && timedOutChild.stdin) {
+            try { timedOutChild.stdin.destroy(); } catch (_) {}
+          }
           rejectOp(new Error(`PurpleDB ${operation} timed out after ${this.#timeoutMs} ms`));
         }, this.#timeoutMs);
       }
@@ -408,14 +457,19 @@ class PurpleDB {
   close() {
     const next = this.#pending.then(async () => {
       if (this.#closed) return;
+      const exitPromise = this.#exitPromise;
       if (this.#persistent && this.#child && !this.#child.killed) {
         try {
           await this.#runPersistent('close', []);
         } catch (_) {
           try { this.#child.kill(); } catch (_) {}
         }
-        this.#child.stdin.end();
+        try { this.#child.stdin.end(); } catch (_) {}
         this.#cleanupChildHandles();
+      }
+      if (exitPromise) {
+        await exitPromise;
+        this.#exitPromise = null;
       }
       this.#closed = true;
     });

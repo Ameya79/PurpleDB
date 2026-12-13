@@ -1,5 +1,6 @@
 #include "core/storage/version_edit.h"
 
+#include "core/storage/version_set.h"
 #include "core/util/coding.h"
 
 namespace purpledb {
@@ -125,6 +126,9 @@ Status VersionEdit::DecodeFrom(const Slice& src) {
         if (!GetVarint32(&input, &level) || !GetVarint64(&input, &file)) {
           return Status::Corruption("VersionEdit: bad deleted file");
         }
+        if (level >= static_cast<uint32_t>(kNumLevels)) {
+          return Status::Corruption("VersionEdit: invalid deleted file level");
+        }
         deleted_files_.insert({static_cast<int>(level), file});
         break;
       }
@@ -140,6 +144,9 @@ Status VersionEdit::DecodeFrom(const Slice& src) {
             !GetLengthPrefixedSlice(&input, &smallest) ||
             !GetLengthPrefixedSlice(&input, &largest)) {
           return Status::Corruption("VersionEdit: bad new file");
+        }
+        if (level >= static_cast<uint32_t>(kNumLevels)) {
+          return Status::Corruption("VersionEdit: invalid new file level");
         }
         AddFile(static_cast<int>(level), number, file_size, smallest, largest);
         break;

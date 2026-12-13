@@ -2,6 +2,7 @@
 #include "core/vector/distance.h"
 #include "core/util/test_harness.h"
 
+#include <limits>
 #include <vector>
 
 namespace purpledb {
@@ -107,6 +108,18 @@ TEST(MomentDetectorTest, MedoidThumbnailSelection) {
   // f1 is closest to the mean centroid
   ASSERT_EQ(moments[0].medoid_frame_index, 1);
   ASSERT_EQ(moments[0].thumbnail.file_path(), "f1.jpg");
+}
+
+TEST(MomentDetectorTest, RejectsZeroDimAndNonFiniteTimestamps) {
+  MomentDetector detector;
+  std::vector<Moment> moments;
+  std::vector<ImageRef> frames = {ImageRef::FromFile("f0.jpg")};
+
+  ASSERT_TRUE(detector.DetectMoments("vid", {0.0}, frames, {1.0f}, 0, &moments).IsInvalidArgument());
+  ASSERT_TRUE(detector
+                  .DetectMoments("vid", {std::numeric_limits<double>::quiet_NaN()}, frames,
+                                 {1.0f, 0.0f}, 2, &moments)
+                  .IsInvalidArgument());
 }
 
 }  // namespace test

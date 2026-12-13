@@ -3,6 +3,7 @@
 #include "core/storage/env.h"
 
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace purpledb {
@@ -91,6 +92,31 @@ TEST(CAbiTest, OpenEmptyDbAndSearch) {
   ASSERT_EQ(stats.num_moments, 0u);
   ASSERT_EQ(stats.num_videos, 0u);
 
+  pdb_close(db);
+}
+
+TEST(CAbiTest, ValidatesEmbedderTypeHnswDegreeAndBlockCache) {
+  CAbiTest fixture;
+  pdb_t* db = nullptr;
+
+  ASSERT_EQ(pdb_open(fixture.test_dir_.c_str(), "clip", &db), PDB_INVALID_ARGUMENT);
+  ASSERT_EQ(db, nullptr);
+  ASSERT_NE(std::strlen(pdb_last_error()), 0u);
+
+  ASSERT_EQ(pdb_open(fixture.test_dir_.c_str(), "bogus", &db), PDB_INVALID_ARGUMENT);
+  ASSERT_EQ(db, nullptr);
+
+  pdb_options_t opts;
+  pdb_options_init(&opts);
+  opts.hnsw_M = static_cast<uint32_t>(std::numeric_limits<uint16_t>::max()) + 1u;
+  ASSERT_EQ(pdb_open_with_options(fixture.test_dir_.c_str(), &opts, "mock", &db),
+            PDB_INVALID_ARGUMENT);
+  ASSERT_EQ(db, nullptr);
+
+  pdb_options_init(&opts);
+  opts.block_cache_size = 1024 * 1024;
+  ASSERT_EQ(pdb_open_with_options(fixture.test_dir_.c_str(), &opts, "mock", &db), PDB_OK);
+  ASSERT_TRUE(db != nullptr);
   pdb_close(db);
 }
 

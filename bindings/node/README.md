@@ -5,11 +5,12 @@ Node.js client (CommonJS, ESM, and TypeScript definitions) for PurpleDB, the vid
 ## Requirements
 
 - Node.js 18 or later
-- Python >= 3.9 with `purpledb==1.0.0` installed:
+- Python >= 3.9 with `purpledb==1.0.1` installed:
   ```bash
-  python -m pip install "purpledb[clip]==1.0.0"
+  python -m pip install "purpledb[clip]==1.0.1"
   python -m purpledb.download_models
   ```
+- Note: publishing `purpledb` to the npm registry is pending; from a repository checkout you can install a local tarball via `npm pack ./bindings/node && npm install ./purpledb-*.tgz`.
 - FFmpeg on `PATH` for video decoding (`addVideo`).
 - Optional: set `PURPLEDB_PYTHON` to the absolute path of your Python interpreter if multiple Python environments are installed.
 
